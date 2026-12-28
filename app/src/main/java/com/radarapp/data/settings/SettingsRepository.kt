@@ -22,6 +22,7 @@ data class RadarSettings(
     val alertSection: Boolean = true,
     val alertRedLight: Boolean = true,
     val alertMobileZone: Boolean = true,
+    val alertSeatbeltPhone: Boolean = true,
     val cityAlertDistanceM: Int = 450,
     val roadAlertDistanceM: Int = 650,
     val highwayAlertDistanceM: Int = 900,
@@ -42,6 +43,7 @@ class SettingsRepository(private val context: Context) {
         val ALERT_SECTION = booleanPreferencesKey("alert_section")
         val ALERT_RED_LIGHT = booleanPreferencesKey("alert_red_light")
         val ALERT_MOBILE_ZONE = booleanPreferencesKey("alert_mobile_zone")
+        val ALERT_SEATBELT_PHONE = booleanPreferencesKey("alert_seatbelt_phone")
         val CITY_DIST_M = intPreferencesKey("city_dist_m")
         val ROAD_DIST_M = intPreferencesKey("road_dist_m")
         val HIGHWAY_DIST_M = intPreferencesKey("highway_dist_m")
@@ -61,6 +63,7 @@ class SettingsRepository(private val context: Context) {
             alertSection = prefs[Keys.ALERT_SECTION] ?: true,
             alertRedLight = prefs[Keys.ALERT_RED_LIGHT] ?: true,
             alertMobileZone = prefs[Keys.ALERT_MOBILE_ZONE] ?: true,
+            alertSeatbeltPhone = prefs[Keys.ALERT_SEATBELT_PHONE] ?: true,
             cityAlertDistanceM = prefs[Keys.CITY_DIST_M] ?: 450,
             roadAlertDistanceM = prefs[Keys.ROAD_DIST_M] ?: 650,
             highwayAlertDistanceM = prefs[Keys.HIGHWAY_DIST_M] ?: 900,
@@ -84,6 +87,7 @@ class SettingsRepository(private val context: Context) {
                 alertSection = prefs[Keys.ALERT_SECTION] ?: true,
                 alertRedLight = prefs[Keys.ALERT_RED_LIGHT] ?: true,
                 alertMobileZone = prefs[Keys.ALERT_MOBILE_ZONE] ?: true,
+                alertSeatbeltPhone = prefs[Keys.ALERT_SEATBELT_PHONE] ?: true,
                 cityAlertDistanceM = prefs[Keys.CITY_DIST_M] ?: 450,
                 roadAlertDistanceM = prefs[Keys.ROAD_DIST_M] ?: 650,
                 highwayAlertDistanceM = prefs[Keys.HIGHWAY_DIST_M] ?: 900,
@@ -101,6 +105,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.ALERT_SECTION] = updated.alertSection
             prefs[Keys.ALERT_RED_LIGHT] = updated.alertRedLight
             prefs[Keys.ALERT_MOBILE_ZONE] = updated.alertMobileZone
+            prefs[Keys.ALERT_SEATBELT_PHONE] = updated.alertSeatbeltPhone
             prefs[Keys.CITY_DIST_M] = updated.cityAlertDistanceM
             prefs[Keys.ROAD_DIST_M] = updated.roadAlertDistanceM
             prefs[Keys.HIGHWAY_DIST_M] = updated.highwayAlertDistanceM

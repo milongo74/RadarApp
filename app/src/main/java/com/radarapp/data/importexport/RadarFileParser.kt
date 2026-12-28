@@ -228,6 +228,7 @@ object RadarFileParser {
             "4", "SECTION", "SECTION_START", "TRAMO", "TRAMO_INICIO" -> RadarType.SECTION_START
             "SECTION_END", "TRAMO_FIN" -> RadarType.SECTION_END
             "5", "12", "MOBILE", "MOBILE_ZONE", "MOVIL", "CAMUFLADO" -> RadarType.MOBILE_ZONE
+            "14", "15", "16", "17", "22", "SEATBELT", "SEATBELT_PHONE", "CINTURON", "CINTURON_MOVIL", "PHONE" -> RadarType.SEATBELT_PHONE
             else -> RadarType.FIXED
         }
     }

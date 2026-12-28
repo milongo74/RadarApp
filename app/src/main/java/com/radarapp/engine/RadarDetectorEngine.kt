@@ -30,7 +30,7 @@ data class VoiceAnnouncement(
 
 data class DetectionOutput(
     val primaryApproaching: ApproachingRadar?,
-    /** Non-null ONLY when actively approaching a FIXED radar until passed (triggers discontinuous beeps). */
+    /** Non-null when approaching a FIXED or SEATBELT_PHONE radar until passed (never for section radars). */
     val activeFixedBeepTarget: ApproachingRadar?,
     val activeSection: ActiveSectionInfo?,
     val announcements: List<VoiceAnnouncement>
@@ -188,8 +188,10 @@ class RadarDetectorEngine {
 
         val sorted = approachingCandidates.sortedBy { it.distanceMeters }
         val primary = sorted.firstOrNull()
-        // Discontinuous beeps ONLY for FIXED radars until passed (never for section radars)
-        val fixedBeepTarget = sorted.firstOrNull { it.radar.type == RadarType.FIXED }
+        // Discontinuous beeps for FIXED and SEATBELT_PHONE radars until passed (never for section radars)
+        val fixedBeepTarget = sorted.firstOrNull {
+            it.radar.type == RadarType.FIXED || it.radar.type == RadarType.SEATBELT_PHONE
+        }
 
         return DetectionOutput(
             primaryApproaching = primary,
@@ -359,6 +361,7 @@ class RadarDetectorEngine {
         RadarType.SECTION_START, RadarType.SECTION_END -> settings.alertSection
         RadarType.RED_LIGHT -> settings.alertRedLight
         RadarType.MOBILE_ZONE -> settings.alertMobileZone
+        RadarType.SEATBELT_PHONE -> settings.alertSeatbeltPhone
     }
 
     fun buildApproachPhrase(radar: RadarPoint, distanceMeters: Double): String {
@@ -370,6 +373,7 @@ class RadarDetectorEngine {
             RadarType.SECTION_END -> "Fin de radar de tramo"
             RadarType.RED_LIGHT -> "Radar de semáforo a $roundedDist metros$limitSuffix"
             RadarType.MOBILE_ZONE -> "Posible radar móvil a $roundedDist metros$limitSuffix"
+            RadarType.SEATBELT_PHONE -> "Cámara de cinturón y móvil a $roundedDist metros$limitSuffix"
         }
     }
 

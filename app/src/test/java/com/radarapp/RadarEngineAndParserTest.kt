@@ -182,16 +182,56 @@ class RadarEngineAndParserTest {
     }
 
     @Test
+    fun seatbeltPhoneCameraAnnouncesSpecificallyAndBeepsUntilPassed() {
+        val engine = RadarDetectorEngine()
+        val settings = RadarSettings(highwayAlertDistanceM = 900)
+        val camera = RadarPoint(
+            externalId = "test:seatbelt:1",
+            country = "ES",
+            type = RadarType.SEATBELT_PHONE,
+            lat = 40.4050,
+            lon = -3.7000,
+            speedLimitKmh = 0,
+            directionType = DirectionType.ONE_WAY,
+            bearingDeg = 0f,
+            sectionPairId = null,
+            roadName = "A-3",
+            kmPoint = null,
+            source = "OSM"
+        )
+
+        val fixApproach = GpsFix(
+            lat = 40.4005, lon = -3.7000,
+            speedKmh = 100f, bearingDeg = 0f, hasBearing = true,
+            accuracyMeters = 5f, timestampMs = 1_000L, providerName = "GPS"
+        )
+        val out1 = engine.evaluate(fixApproach, listOf(camera), settings) { null }
+        assertNotNull(out1.primaryApproaching)
+        assertNotNull("Seatbelt/phone camera must activate discontinuous beeps", out1.activeFixedBeepTarget)
+        assertEquals(1, out1.announcements.size)
+        assertTrue(out1.announcements.first().text.contains("Cámara de cinturón y móvil"))
+
+        val fixNear = fixApproach.copy(lat = 40.4046, timestampMs = 10_000L)
+        val out2 = engine.evaluate(fixNear, listOf(camera), settings) { null }
+        assertNotNull(out2.activeFixedBeepTarget)
+
+        val fixPassed = fixApproach.copy(lat = 40.4056, timestampMs = 14_000L)
+        val out3 = engine.evaluate(fixPassed, listOf(camera), settings) { null }
+        assertNull("Discontinuous beeps must stop once seatbelt camera is passed", out3.activeFixedBeepTarget)
+    }
+
+    @Test
     fun speedCamAndCanonicalParsersWorkCorrectly() {
         val speedCamTxt = """
             X,Y,TYPE,SPEED,DIRTYPE,DIRECTION
             -3.70379,40.41678,1,90,1,45
             -9.13934,38.72225,5,120,0,0
             -0.37629,39.46991,3,50,2,180
+            -3.50000,40.35000,15,0,1,90
         """.trimIndent().lineSequence()
 
         val parsed = RadarFileParser.parseLines(speedCamTxt, "USER_IMPORT")
-        assertEquals(3, parsed.size)
+        assertEquals(4, parsed.size)
         assertEquals(RadarType.FIXED, parsed[0].type)
         assertEquals("ES", parsed[0].country)
         assertEquals(90, parsed[0].speedLimitKmh)
@@ -204,6 +244,9 @@ class RadarEngineAndParserTest {
 
         assertEquals(RadarType.RED_LIGHT, parsed[2].type)
         assertEquals(DirectionType.BI_DIRECTIONAL, parsed[2].directionType)
+
+        assertEquals(RadarType.SEATBELT_PHONE, parsed[3].type)
+        assertEquals(90f, parsed[3].bearingDeg)
     }
 
     @Test

@@ -315,9 +315,11 @@ object OnlineRadarFetcher {
             area["ISO3166-1"="$isoCode"]["admin_level"="2"]->.a;
             (
               node["highway"="speed_camera"](area.a);
-              node["enforcement"~"traffic_signals|red_light"](area.a);
+              node["enforcement"~"traffic_signals|red_light|seatbelt|seat_belt|mobile_phone|phone"](area.a);
               node["highway"="traffic_signals"]["enforcement"="yes"](area.a);
-              relation["type"="enforcement"]["enforcement"~"maxspeed|average_speed|traffic_signals|red_light"](area.a);
+              node["man_made"="surveillance"]["surveillance:zone"="traffic"]["description"~"cintur|seatbelt|seat_belt|teléfono|telefono",i](area.a);
+              node["man_made"="surveillance"]["surveillance:zone"="traffic"]["surveillance:type"="ALPR"]["operator"~"DGT|Dirección General de Tráfico",i](area.a);
+              relation["type"="enforcement"]["enforcement"~"maxspeed|average_speed|traffic_signals|red_light|seatbelt|seat_belt|mobile_phone|phone"](area.a);
             );
             out body;
             >;
@@ -455,7 +457,12 @@ object OnlineRadarFetcher {
                 dirType = parsed.first
                 brg = parsed.second
             }
-            val type = if (enf.contains("traffic_signals") || enf.contains("red_light")) RadarType.RED_LIGHT else RadarType.FIXED
+            val enfLower = enf.lowercase()
+            val type = when {
+                enfLower.contains("seatbelt") || enfLower.contains("seat_belt") || enfLower.contains("phone") -> RadarType.SEATBELT_PHONE
+                enfLower.contains("traffic_signals") || enfLower.contains("red_light") -> RadarType.RED_LIGHT
+                else -> RadarType.FIXED
+            }
             val road = listOf(tags.optString("ref"), nodeTags.optString("ref"), tags.optString("name"), nodeTags.optString("name"))
                 .firstOrNull { it.isNotBlank() }
             out.add(
@@ -480,14 +487,27 @@ object OnlineRadarFetcher {
             if (nid in consumedDevices) continue
             val tags = node.optJSONObject("tags") ?: continue
             val isCam = tags.optString("highway") == "speed_camera"
-            val enf = tags.optString("enforcement")
+            val enf = tags.optString("enforcement").lowercase()
+            val descAll = "${tags.optString("description")} ${tags.optString("name")} ${tags.optString("note")}".lowercase()
+            val op = tags.optString("operator").lowercase()
             val isRed = enf.contains("traffic_signals") || enf.contains("red_light") ||
                 (tags.optString("highway") == "traffic_signals" && enf == "yes")
-            if (!isCam && !isRed) continue
+            val isSeatbelt = enf.contains("seatbelt") || enf.contains("seat_belt") || enf.contains("phone") ||
+                (tags.optString("man_made") == "surveillance" &&
+                    tags.optString("surveillance:zone") == "traffic" &&
+                    (descAll.contains("cintur") || descAll.contains("seatbelt") || descAll.contains("seat_belt") ||
+                        descAll.contains("teléfono") || descAll.contains("telefono") ||
+                        (tags.optString("surveillance:type") == "ALPR" &&
+                            (op.contains("dgt") || op.contains("tráfico") || op.contains("trafico")))))
+            if (!isCam && !isRed && !isSeatbelt) continue
             val lat = node.getDouble("lat")
             val lon = node.getDouble("lon")
             if (!isValidIberia(lat, lon)) continue
-            val type = if (isRed && !isCam) RadarType.RED_LIGHT else RadarType.FIXED
+            val type = when {
+                isSeatbelt -> RadarType.SEATBELT_PHONE
+                isRed && !isCam -> RadarType.RED_LIGHT
+                else -> RadarType.FIXED
+            }
             val speed = parseSpeed(tags.optString("maxspeed"))
             val (dirType, brg) = parseOsmDirection(tags.optString("direction"))
             val road = listOf(tags.optString("ref"), tags.optString("name"), tags.optString("addr:street"))

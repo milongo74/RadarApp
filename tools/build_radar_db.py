@@ -390,9 +390,11 @@ def fetch_osm_country(iso_code: str, step_label: str) -> list[RadarRecord]:
 area["ISO3166-1"="{iso_code}"]["admin_level"="2"]->.a;
 (
   node["highway"="speed_camera"](area.a);
-  node["enforcement"~"traffic_signals|red_light"](area.a);
+  node["enforcement"~"traffic_signals|red_light|seatbelt|seat_belt|mobile_phone|phone"](area.a);
   node["highway"="traffic_signals"]["enforcement"="yes"](area.a);
-  relation["type"="enforcement"]["enforcement"~"maxspeed|average_speed|traffic_signals|red_light"](area.a);
+  node["man_made"="surveillance"]["surveillance:zone"="traffic"]["description"~"cintur|seatbelt|seat_belt|teléfono|telefono",i](area.a);
+  node["man_made"="surveillance"]["surveillance:zone"="traffic"]["surveillance:type"="ALPR"]["operator"~"DGT|Dirección General de Tráfico",i](area.a);
+  relation["type"="enforcement"]["enforcement"~"maxspeed|average_speed|traffic_signals|red_light|seatbelt|seat_belt|mobile_phone|phone"](area.a);
 );
 out body;
 >;
@@ -500,7 +502,12 @@ out skel qt;
         if brg is None:
             dir_type, brg = parse_osm_direction(tags.get("direction") or node_tags.get("direction"))
 
-        rtype = "RED_LIGHT" if ("traffic_signals" in enf or "red_light" in enf) else "FIXED"
+        if ("seatbelt" in enf or "seat_belt" in enf or "phone" in enf):
+            rtype = "SEATBELT_PHONE"
+        elif ("traffic_signals" in enf or "red_light" in enf):
+            rtype = "RED_LIGHT"
+        else:
+            rtype = "FIXED"
         road = clean_str(tags.get("ref") or node_tags.get("ref") or tags.get("name") or node_tags.get("name"))
         records.append(
             RadarRecord(
@@ -527,17 +534,35 @@ out skel qt;
         if not tags:
             continue
         is_cam = tags.get("highway") == "speed_camera"
-        enf = tags.get("enforcement", "")
+        enf = tags.get("enforcement", "").lower()
+        desc_all = f"{tags.get('description', '')} {tags.get('name', '')} {tags.get('note', '')}".lower()
+        op = tags.get("operator", "").lower()
         is_red = ("traffic_signals" in enf or "red_light" in enf) or (
             tags.get("highway") == "traffic_signals" and enf == "yes"
         )
-        if not (is_cam or is_red):
+        is_seatbelt = (
+            any(k in enf for k in ("seatbelt", "seat_belt", "phone"))
+            or (
+                tags.get("man_made") == "surveillance"
+                and tags.get("surveillance:zone") == "traffic"
+                and (
+                    any(k in desc_all for k in ("cintur", "seatbelt", "seat_belt", "teléfono", "telefono"))
+                    or (tags.get("surveillance:type") == "ALPR" and ("dgt" in op or "tráfico" in op or "trafico" in op))
+                )
+            )
+        )
+        if not (is_cam or is_red or is_seatbelt):
             continue
         lat, lon = node["lat"], node["lon"]
         if not is_valid_iberia_coord(lat, lon):
             continue
 
-        rtype = "RED_LIGHT" if (is_red and not is_cam) else "FIXED"
+        if is_seatbelt:
+            rtype = "SEATBELT_PHONE"
+        elif is_red and not is_cam:
+            rtype = "RED_LIGHT"
+        else:
+            rtype = "FIXED"
         speed = parse_speed(tags.get("maxspeed"))
         dir_type, brg = parse_osm_direction(tags.get("direction"))
         road = clean_str(tags.get("ref") or tags.get("name") or tags.get("addr:street"))

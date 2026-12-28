@@ -640,8 +640,8 @@ private fun SettingsTab(
                 onCheckedChange = { v -> onUpdate { it.copy(voiceEnabled = v) } }
             )
             SettingToggleRow(
-                title = "Tonos discontinuos en radares fijos",
-                subtitle = "Suenan hasta superar el punto del radar fijo (desactivados en radares de tramo)",
+                title = "Tonos discontinuos en fijos y cinturón/móvil",
+                subtitle = "Suenan hasta superar el punto del radar fijo o cámara de cinturón/móvil (desactivados en radares de tramo)",
                 checked = settings.fixedBeepsEnabled,
                 onCheckedChange = { v -> onUpdate { it.copy(fixedBeepsEnabled = v) } }
             )
@@ -659,6 +659,9 @@ private fun SettingsTab(
             }
             SettingToggleRow("Radares de tramo", "Inicio, fin y control de velocidad media", settings.alertSection) { v ->
                 onUpdate { it.copy(alertSection = v) }
+            }
+            SettingToggleRow("Cámaras de cinturón y móvil", "Control de cinturón de seguridad y uso de teléfono móvil", settings.alertSeatbeltPhone) { v ->
+                onUpdate { it.copy(alertSeatbeltPhone = v) }
             }
             SettingToggleRow("Radares de semáforo / foto-rojo", "Intersecciones con control de luz roja", settings.alertRedLight) { v ->
                 onUpdate { it.copy(alertRedLight = v) }
@@ -739,7 +742,8 @@ private fun DatabaseTab(
                 StatChip("Fijos", "${stats.fixedCount}", TextPrimary, Modifier.weight(1f))
                 StatChip("Tramo", "${stats.sectionCount}", TextPrimary, Modifier.weight(1f))
                 StatChip("Semáforo", "${stats.redLightCount}", TextPrimary, Modifier.weight(1f))
-                StatChip("Móvil / USB", "${stats.mobileZoneCount} / ${stats.userImportedCount}", TextPrimary, Modifier.weight(1f))
+                StatChip("Cint./Móvil", "${stats.seatbeltPhoneCount}", TextPrimary, Modifier.weight(1f))
+                StatChip("Móvil/USB", "${stats.mobileZoneCount}/${stats.userImportedCount}", TextPrimary, Modifier.weight(1f))
             }
             Spacer(Modifier.height(6.dp))
             Text(

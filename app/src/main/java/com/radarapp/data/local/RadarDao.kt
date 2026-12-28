@@ -15,6 +15,7 @@ data class DatabaseStats(
     val sectionCount: Int = 0,
     val redLightCount: Int = 0,
     val mobileZoneCount: Int = 0,
+    val seatbeltPhoneCount: Int = 0,
     val userImportedCount: Int = 0
 )
 
@@ -71,6 +72,7 @@ interface RadarDao {
             COALESCE(SUM(CASE WHEN type = 'SECTION_START' THEN 1 ELSE 0 END), 0) AS sectionCount,
             COALESCE(SUM(CASE WHEN type = 'RED_LIGHT' THEN 1 ELSE 0 END), 0) AS redLightCount,
             COALESCE(SUM(CASE WHEN type = 'MOBILE_ZONE' THEN 1 ELSE 0 END), 0) AS mobileZoneCount,
+            COALESCE(SUM(CASE WHEN type = 'SEATBELT_PHONE' THEN 1 ELSE 0 END), 0) AS seatbeltPhoneCount,
             COALESCE(SUM(CASE WHEN source = 'USER_IMPORT' THEN 1 ELSE 0 END), 0) AS userImportedCount
         FROM radars
         """

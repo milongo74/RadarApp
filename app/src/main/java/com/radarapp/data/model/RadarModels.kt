@@ -5,7 +5,8 @@ enum class RadarType(val labelEs: String) {
     SECTION_START("Inicio de radar de tramo"),
     SECTION_END("Fin de radar de tramo"),
     RED_LIGHT("Radar de semáforo"),
-    MOBILE_ZONE("Posible radar móvil");
+    MOBILE_ZONE("Posible radar móvil"),
+    SEATBELT_PHONE("Cámara de cinturón y móvil");
 
     companion object {
         fun fromString(raw: String?): RadarType =
