@@ -17,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import com.radarapp.service.RadarRuntimeState
 import com.radarapp.ui.RadarAppScreen
 import com.radarapp.ui.RadarViewModel
 import com.radarapp.ui.theme.RadarAppTheme
@@ -36,6 +37,9 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
         refreshPermissions()
+        if (hasFineLocation && !RadarRuntimeState.state.value.isRunning) {
+            viewModel.startService()
+        }
     }
 
     private val backgroundLocationLauncher = registerForActivityResult(
@@ -55,6 +59,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         refreshPermissions()
+
+        // Auto-start radar monitoring immediately when the app is launched (e.g. from car head-unit launcher)
+        if (hasFineLocation && !RadarRuntimeState.state.value.isRunning) {
+            viewModel.startService()
+        }
 
         setContent {
             RadarAppTheme {
