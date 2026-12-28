@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.radarapp.RadarApplication
 import com.radarapp.data.local.DatabaseStats
 import com.radarapp.data.settings.RadarSettings
+import com.radarapp.data.sync.RadarSyncScheduler
 import com.radarapp.service.RadarMonitorService
 import com.radarapp.service.RadarMonitorState
 import com.radarapp.service.RadarRuntimeState
@@ -58,6 +59,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     fun updateSettings(transform: (RadarSettings) -> RadarSettings) {
         viewModelScope.launch {
             app.settingsRepository.update(transform)
+            runCatching { RadarSyncScheduler.configureAndCheckIfDue(app) }
         }
     }
 

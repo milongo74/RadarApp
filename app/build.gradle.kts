@@ -13,8 +13,8 @@ android {
         applicationId = "com.radarapp"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.0.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -97,8 +97,9 @@ dependencies {
     implementation("androidx.room:room-ktx:2.6.1")
     ksp("androidx.room:room-compiler:2.6.1")
 
-    // DataStore Preferences
+    // DataStore Preferences & WorkManager (automatic background DB updates)
     implementation("androidx.datastore:datastore-preferences:1.1.1")
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
 
     // Location (optional Google Play Services; automatic fallback to LocationManager)
     implementation("com.google.android.gms:play-services-location:21.3.0")

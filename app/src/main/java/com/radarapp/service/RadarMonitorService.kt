@@ -19,6 +19,7 @@ import com.radarapp.R
 import com.radarapp.RadarApplication
 import com.radarapp.data.model.RadarPoint
 import com.radarapp.data.settings.RadarSettings
+import com.radarapp.data.sync.RadarSyncScheduler
 import com.radarapp.engine.RadarDetectorEngine
 import com.radarapp.location.HybridLocationProvider
 import kotlinx.coroutines.CoroutineScope
@@ -131,6 +132,7 @@ class RadarMonitorService : Service() {
 
         monitorJob = serviceScope.launch {
             app.radarRepository.ensureSeedLoaded()
+            runCatching { RadarSyncScheduler.configureAndCheckIfDue(app) }
 
             locationProvider.locationUpdates(intervalMs = 1000L).collect { fix ->
                 if (isPaused) {

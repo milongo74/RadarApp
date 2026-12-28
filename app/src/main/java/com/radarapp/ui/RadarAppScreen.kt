@@ -142,8 +142,10 @@ fun RadarAppScreen(
 
                 MainTab.DATABASE -> DatabaseTab(
                     stats = stats,
+                    settings = settings,
                     lastSyncEpochMs = lastSync,
                     opState = dbOp,
+                    onUpdateSettings = { viewModel.updateSettings(it) },
                     onUpdateOnline = { viewModel.updateDatabaseOnline() },
                     onPickImportFile = onPickImportFile,
                     onClearUserImports = { viewModel.clearUserImports() }
@@ -698,13 +700,16 @@ private fun SettingsTab(
 @Composable
 private fun DatabaseTab(
     stats: DatabaseStats,
+    settings: RadarSettings,
     lastSyncEpochMs: String?,
     opState: DbOperationUiState,
+    onUpdateSettings: ((RadarSettings) -> RadarSettings) -> Unit,
     onUpdateOnline: () -> Unit,
     onPickImportFile: (replacePrevious: Boolean) -> Unit,
     onClearUserImports: () -> Unit
 ) {
     var replaceUserImports by remember { mutableStateOf(false) }
+    val intervalOptions = listOf(1, 3, 7, 14, 30)
 
     val formattedSync = remember(lastSyncEpochMs) {
         val ms = lastSyncEpochMs?.toLongOrNull() ?: return@remember "Base inicial precargada"
@@ -771,25 +776,53 @@ private fun DatabaseTab(
             }
         }
 
-        SectionCard("Actualizar desde fuentes abiertas (Wi-Fi / Datos)") {
-            Text(
-                "Descarga directamente los listados actualizados de DGT (España), SCT (Cataluña) y OpenStreetMap (España y Portugal). Conserva tus importaciones USB.",
-                color = TextSecondary,
-                fontSize = 14.sp
+        SectionCard("Actualización automática en segundo plano") {
+            SettingToggleRow(
+                title = "Actualizar base de datos automáticamente",
+                subtitle = if (settings.autoUpdateEnabled) {
+                    val net = if (settings.autoUpdateWifiOnly) "con Wi-Fi" else "en cuanto haya conexión"
+                    "Activa · se actualiza sola cada ${settings.autoUpdateIntervalDays} días $net (sin cortar avisos)."
+                } else {
+                    "Desactivada · solo actualización manual."
+                },
+                checked = settings.autoUpdateEnabled,
+                onCheckedChange = { v -> onUpdateSettings { it.copy(autoUpdateEnabled = v) } }
             )
-            Spacer(Modifier.height(8.dp))
+            if (settings.autoUpdateEnabled) {
+                StepperRow(
+                    title = "Frecuencia automática",
+                    valueLabel = if (settings.autoUpdateIntervalDays == 1) "Cada día" else "Cada ${settings.autoUpdateIntervalDays} d",
+                    onMinus = {
+                        val idx = intervalOptions.indexOf(settings.autoUpdateIntervalDays).let { if (it < 0) 2 else it }
+                        val next = intervalOptions[(idx - 1).coerceAtLeast(0)]
+                        onUpdateSettings { it.copy(autoUpdateIntervalDays = next) }
+                    },
+                    onPlus = {
+                        val idx = intervalOptions.indexOf(settings.autoUpdateIntervalDays).let { if (it < 0) 2 else it }
+                        val next = intervalOptions[(idx + 1).coerceAtMost(intervalOptions.lastIndex)]
+                        onUpdateSettings { it.copy(autoUpdateIntervalDays = next) }
+                    }
+                )
+                SettingToggleRow(
+                    title = "Solo con Wi-Fi",
+                    subtitle = "Desactívalo para actualizar también con datos móviles o punto de acceso del móvil",
+                    checked = settings.autoUpdateWifiOnly,
+                    onCheckedChange = { v -> onUpdateSettings { it.copy(autoUpdateWifiOnly = v) } }
+                )
+            }
+            Spacer(Modifier.height(4.dp))
             Button(
                 onClick = onUpdateOnline,
                 enabled = !opState.isBusy,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp),
+                    .height(54.dp),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = AccentBlue)
             ) {
                 Icon(Icons.Default.CloudDownload, null)
                 Spacer(Modifier.width(8.dp))
-                Text("ACTUALIZAR AHORA (DGT + SCT + OSM)", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text("FORZAR ACTUALIZACIÓN AHORA", fontSize = 15.sp, fontWeight = FontWeight.Bold)
             }
         }
 

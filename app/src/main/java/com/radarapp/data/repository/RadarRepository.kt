@@ -33,6 +33,10 @@ class RadarRepository(
 
     fun observeLastSyncEpochMs(): Flow<String?> = dao.observeMetadata(KEY_LAST_SYNC)
 
+    suspend fun getLastSyncEpochMs(): Long? = withContext(Dispatchers.IO) {
+        dao.getMetadata(KEY_LAST_SYNC)?.toLongOrNull()
+    }
+
     suspend fun ensureSeedLoaded() = seedMutex.withLock {
         withContext(Dispatchers.IO) {
             val installedVersion = dao.getMetadata(KEY_SEED_VERSION)

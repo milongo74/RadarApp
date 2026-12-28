@@ -1,0 +1,37 @@
+name: Update Spain & Portugal Radar Database
+
+on:
+  schedule:
+    # Every Sunday at 04:00 UTC
+    - cron: '0 4 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-db:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build updated radar database (DGT + SCT + OSM ES/PT)
+        run: python3 tools/build_radar_db.py
+
+      - name: Commit and push if database changed
+        run: |
+          if ! git diff --quiet app/src/main/assets/radars_seed.csv.gz; then
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add app/src/main/assets/radars_seed.csv.gz
+            git commit -m "chore(data): weekly auto-update Spain & Portugal radar DB"
+            git push
+          else
+            echo "No changes in radar database."
+          fi

@@ -24,6 +24,8 @@ import kotlin.math.round
  */
 object OnlineRadarFetcher {
 
+    private const val GITHUB_FAST_FEED_URL =
+        "https://raw.githubusercontent.com/milongo74/RadarApp/main/app/src/main/assets/radars_seed.csv.gz"
     private const val DGT_XML_URL =
         "https://nap.dgt.es/datex2/dgt/PredefinedLocationsPublication/radares/content.xml"
     private const val SCT_TXT_URL =
@@ -37,6 +39,14 @@ object OnlineRadarFetcher {
     suspend fun fetchAllOpenSources(
         onProgress: (String) -> Unit
     ): List<RadarPoint> {
+        // 1) Try fast pre-built weekly feed (~65 KB) first so brief car Wi-Fi/hotspot sessions always succeed
+        onProgress("Comprobando base actualizada ES/PT...")
+        val fastFeed = runCatching { fetchGitHubFastFeed() }.getOrNull()
+        if (fastFeed != null && fastFeed.size >= 500) {
+            return fastFeed
+        }
+
+        // 2) Fallback: fetch directly from official DGT, SCT and OpenStreetMap Overpass APIs
         val official = mutableListOf<RadarPoint>()
         val osm = mutableListOf<RadarPoint>()
 
@@ -56,6 +66,25 @@ object OnlineRadarFetcher {
 
         onProgress("Fusionando y deduplicando radares...")
         return mergeAndDeduplicate(official, osm)
+    }
+
+    private fun fetchGitHubFastFeed(): List<RadarPoint> {
+        val conn = (URL(GITHUB_FAST_FEED_URL).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 12_000
+            readTimeout = 20_000
+            requestMethod = "GET"
+            setRequestProperty("User-Agent", USER_AGENT)
+        }
+        return try {
+            if (conn.responseCode !in 200..299) {
+                throw IllegalStateException("HTTP ${conn.responseCode}")
+            }
+            conn.inputStream.use { stream ->
+                RadarFileParser.parseStream(stream, isGzip = true, defaultSource = "OPEN_FEED")
+            }
+        } finally {
+            conn.disconnect()
+        }
     }
 
     private fun httpGet(url: String, postBody: String? = null, timeoutMs: Int = 45_000): String {

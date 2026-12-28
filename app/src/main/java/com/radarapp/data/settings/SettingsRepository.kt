@@ -26,7 +26,10 @@ data class RadarSettings(
     val roadAlertDistanceM: Int = 650,
     val highwayAlertDistanceM: Int = 900,
     val overspeedMarginKmh: Int = 5,
-    val ttsSpeechRate: Float = 1.05f
+    val ttsSpeechRate: Float = 1.05f,
+    val autoUpdateEnabled: Boolean = true,
+    val autoUpdateIntervalDays: Int = 7,
+    val autoUpdateWifiOnly: Boolean = false
 )
 
 class SettingsRepository(private val context: Context) {
@@ -44,6 +47,9 @@ class SettingsRepository(private val context: Context) {
         val HIGHWAY_DIST_M = intPreferencesKey("highway_dist_m")
         val OVERSPEED_MARGIN = intPreferencesKey("overspeed_margin")
         val TTS_RATE = floatPreferencesKey("tts_rate")
+        val AUTO_UPDATE_ENABLED = booleanPreferencesKey("auto_update_enabled")
+        val AUTO_UPDATE_INTERVAL_DAYS = intPreferencesKey("auto_update_interval_days")
+        val AUTO_UPDATE_WIFI_ONLY = booleanPreferencesKey("auto_update_wifi_only")
     }
 
     val settingsFlow: Flow<RadarSettings> = context.settingsDataStore.data.map { prefs ->
@@ -59,7 +65,10 @@ class SettingsRepository(private val context: Context) {
             roadAlertDistanceM = prefs[Keys.ROAD_DIST_M] ?: 650,
             highwayAlertDistanceM = prefs[Keys.HIGHWAY_DIST_M] ?: 900,
             overspeedMarginKmh = prefs[Keys.OVERSPEED_MARGIN] ?: 5,
-            ttsSpeechRate = prefs[Keys.TTS_RATE] ?: 1.05f
+            ttsSpeechRate = prefs[Keys.TTS_RATE] ?: 1.05f,
+            autoUpdateEnabled = prefs[Keys.AUTO_UPDATE_ENABLED] ?: true,
+            autoUpdateIntervalDays = prefs[Keys.AUTO_UPDATE_INTERVAL_DAYS] ?: 7,
+            autoUpdateWifiOnly = prefs[Keys.AUTO_UPDATE_WIFI_ONLY] ?: false
         )
     }
 
@@ -79,7 +88,10 @@ class SettingsRepository(private val context: Context) {
                 roadAlertDistanceM = prefs[Keys.ROAD_DIST_M] ?: 650,
                 highwayAlertDistanceM = prefs[Keys.HIGHWAY_DIST_M] ?: 900,
                 overspeedMarginKmh = prefs[Keys.OVERSPEED_MARGIN] ?: 5,
-                ttsSpeechRate = prefs[Keys.TTS_RATE] ?: 1.05f
+                ttsSpeechRate = prefs[Keys.TTS_RATE] ?: 1.05f,
+                autoUpdateEnabled = prefs[Keys.AUTO_UPDATE_ENABLED] ?: true,
+                autoUpdateIntervalDays = prefs[Keys.AUTO_UPDATE_INTERVAL_DAYS] ?: 7,
+                autoUpdateWifiOnly = prefs[Keys.AUTO_UPDATE_WIFI_ONLY] ?: false
             )
             val updated = transform(current)
             prefs[Keys.AUTO_START_BOOT] = updated.autoStartOnBoot
@@ -94,6 +106,9 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.HIGHWAY_DIST_M] = updated.highwayAlertDistanceM
             prefs[Keys.OVERSPEED_MARGIN] = updated.overspeedMarginKmh
             prefs[Keys.TTS_RATE] = updated.ttsSpeechRate
+            prefs[Keys.AUTO_UPDATE_ENABLED] = updated.autoUpdateEnabled
+            prefs[Keys.AUTO_UPDATE_INTERVAL_DAYS] = updated.autoUpdateIntervalDays
+            prefs[Keys.AUTO_UPDATE_WIFI_ONLY] = updated.autoUpdateWifiOnly
         }
     }
 }

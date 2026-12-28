@@ -5,6 +5,7 @@ import com.radarapp.audio.AlertAudioManager
 import com.radarapp.data.local.RadarDatabase
 import com.radarapp.data.repository.RadarRepository
 import com.radarapp.data.settings.SettingsRepository
+import com.radarapp.data.sync.RadarSyncScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -32,6 +33,7 @@ class RadarApplication : Application() {
 
         appScope.launch {
             runCatching { radarRepository.ensureSeedLoaded() }
+            runCatching { RadarSyncScheduler.configureAndCheckIfDue(this@RadarApplication) }
         }
     }
 }
