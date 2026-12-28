@@ -28,6 +28,8 @@ object OnlineRadarFetcher {
         "https://raw.githubusercontent.com/milongo74/RadarApp/main/app/src/main/assets/radars_seed.csv.gz"
     private const val DGT_XML_URL =
         "https://nap.dgt.es/datex2/dgt/PredefinedLocationsPublication/radares/content.xml"
+    private const val DGT_INVIVE_XML_URL =
+        "https://nap.dgt.es/datex2/dgt/PredefinedLocationsPublication/tramos_invive/content.xml"
     private const val SCT_TXT_URL =
         "https://transit.gencat.cat/web/.content/documents/seguretat_viaria/radars.txt"
     private val OVERPASS_URLS = listOf(
@@ -52,6 +54,10 @@ object OnlineRadarFetcher {
 
         onProgress("Descargando DGT (España)...")
         runCatching { fetchDgt() }
+            .onSuccess { official.addAll(it) }
+
+        onProgress("Descargando DGT Tramos INVIVE (móviles)...")
+        runCatching { fetchDgtInvive() }
             .onSuccess { official.addAll(it) }
 
         onProgress("Descargando SCT (Cataluña)...")
@@ -260,6 +266,130 @@ object OnlineRadarFetcher {
                                     source = "DGT"
                                 )
                             )
+                        }
+                        insideLoc = false
+                    }
+                    currentTag = ""
+                }
+            }
+            event = parser.next()
+        }
+        return out
+    }
+
+    private fun fetchDgtInvive(): List<RadarPoint> {
+        val xml = httpGet(DGT_INVIVE_XML_URL, timeoutMs = 45_000)
+        val factory = XmlPullParserFactory.newInstance().apply { isNamespaceAware = true }
+        val parser = factory.newPullParser().apply { setInput(xml.reader()) }
+
+        val out = mutableListOf<RadarPoint>()
+        var insideLoc = false
+        var locDepth = 0
+        var locId = ""
+        var directionRaw = "bothways"
+        var currentPoint = ""
+        var fromLat: Double? = null
+        var fromLon: Double? = null
+        var toLat: Double? = null
+        var toLon: Double? = null
+        var roadName = ""
+        var pendingDescriptorValue = ""
+        var currentTag = ""
+
+        var event = parser.eventType
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> {
+                    currentTag = parser.name
+                    when (currentTag) {
+                        "predefinedLocation" -> {
+                            if (!insideLoc) {
+                                insideLoc = true
+                                locDepth = parser.depth
+                                locId = parser.getAttributeValue(null, "id") ?: ""
+                                directionRaw = "bothways"
+                                currentPoint = ""
+                                fromLat = null; fromLon = null; toLat = null; toLon = null
+                                roadName = ""
+                            }
+                        }
+                        "from" -> if (insideLoc) currentPoint = "from"
+                        "to" -> if (insideLoc) currentPoint = "to"
+                    }
+                }
+                XmlPullParser.TEXT -> {
+                    val txt = parser.text?.trim().orEmpty()
+                    if (insideLoc && txt.isNotEmpty()) {
+                        when (currentTag) {
+                            "tpegDirection" -> directionRaw = txt.lowercase()
+                            "latitude" -> {
+                                val v = txt.toDoubleOrNull()
+                                if (v != null) {
+                                    if (currentPoint == "from") fromLat = v
+                                    else if (currentPoint == "to") toLat = v
+                                }
+                            }
+                            "longitude" -> {
+                                val v = txt.toDoubleOrNull()
+                                if (v != null) {
+                                    if (currentPoint == "from") fromLon = v
+                                    else if (currentPoint == "to") toLon = v
+                                }
+                            }
+                            "value" -> pendingDescriptorValue = txt
+                            "tpegDescriptorType" -> {
+                                if (txt == "linkName" && roadName.isEmpty() && pendingDescriptorValue.isNotEmpty()) {
+                                    roadName = pendingDescriptorValue
+                                }
+                            }
+                        }
+                    }
+                }
+                XmlPullParser.END_TAG -> {
+                    val tag = parser.name
+                    if (tag == "from" || tag == "to") currentPoint = ""
+                    if (tag == "predefinedLocation" && insideLoc && parser.depth == locDepth) {
+                        if (fromLat != null && fromLon != null && toLat != null && toLon != null &&
+                            isValidIberia(fromLat!!, fromLon!!) && isValidIberia(toLat!!, toLon!!)
+                        ) {
+                            val segLen = GeoMath.distanceMeters(fromLat!!, fromLon!!, toLat!!, toLon!!)
+                            val brgFwd = round1(GeoMath.bearingDegrees(fromLat!!, fromLon!!, toLat!!, toLon!!))
+                            out.add(
+                                RadarPoint(
+                                    externalId = "dgt:invive:$locId:a",
+                                    country = "ES",
+                                    type = RadarType.MOBILE_ZONE,
+                                    lat = fromLat!!,
+                                    lon = fromLon!!,
+                                    speedLimitKmh = 0,
+                                    directionType = DirectionType.ONE_WAY,
+                                    bearingDeg = brgFwd,
+                                    sectionPairId = null,
+                                    roadName = roadName.ifBlank { null },
+                                    kmPoint = null,
+                                    source = "DGT"
+                                )
+                            )
+                            val isBoth = directionRaw.contains("both") || directionRaw == "unknown"
+                            if (isBoth && segLen >= 1500.0) {
+                                val brgRev = round1(GeoMath.bearingDegrees(toLat!!, toLon!!, fromLat!!, fromLon!!))
+                                out.add(
+                                    RadarPoint(
+                                        externalId = "dgt:invive:$locId:b",
+                                        country = "ES",
+                                        type = RadarType.MOBILE_ZONE,
+                                        lat = toLat!!,
+                                        lon = toLon!!,
+                                        speedLimitKmh = 0,
+                                        directionType = DirectionType.ONE_WAY,
+                                        bearingDeg = brgRev,
+                                        sectionPairId = null,
+                                        roadName = roadName.ifBlank { null },
+                                        kmPoint = null,
+                                        source = "DGT"
+                                    )
+                                )
+                            }
                         }
                         insideLoc = false
                     }
@@ -559,7 +689,14 @@ object OnlineRadarFetcher {
         for (r in official) {
             var dup = false
             for (ex in nearby(r.lat, r.lon)) {
-                if (ex.point.type == r.type && GeoMath.distanceMeters(ex.point.lat, ex.point.lon, r.lat, r.lon) <= 50.0) {
+                if (ex.point.type != r.type) continue
+                val maxDup = if (r.type == RadarType.MOBILE_ZONE) 250.0 else 50.0
+                if (GeoMath.distanceMeters(ex.point.lat, ex.point.lon, r.lat, r.lon) <= maxDup) {
+                    val exBrg = ex.point.bearingDeg
+                    val rBrg = r.bearingDeg
+                    if (exBrg != null && rBrg != null && GeoMath.angleDiffDegrees(exBrg, rBrg) > 90f) {
+                        continue
+                    }
                     ex.point = ex.point.copy(
                         speedLimitKmh = if (ex.point.speedLimitKmh == 0) r.speedLimitKmh else ex.point.speedLimitKmh,
                         roadName = ex.point.roadName ?: r.roadName,

@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import com.radarapp.engine.AlertIntensity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -59,12 +60,14 @@ class AlertAudioManager(context: Context) {
 
     private var beepLoopJob: Job? = null
     @Volatile private var beepActive = false
-    @Volatile private var beepUrgent = false
-    @Volatile private var beepIntervalMs = 1400L
+    @Volatile private var beepIntensity = AlertIntensity.NONE
+    @Volatile private var beepIntervalMs = 1350L
 
     private val sampleRate = 22050
-    private val normalBeepPcm: ShortArray by lazy { generateSineBeepPcm(freqHz = 920.0, durationMs = 110) }
-    private val urgentBeepPcm: ShortArray by lazy { generateSineBeepPcm(freqHz = 1280.0, durationMs = 95) }
+    // Caution beep: moderate volume (0.48), pleasant 900 Hz tone
+    private val cautionBeepPcm: ShortArray by lazy { generateSineBeepPcm(freqHz = 900.0, durationMs = 110, amplitudeRatio = 0.48) }
+    // Overspeed beep: louder (0.88), sharper 1350 Hz tone played at much higher frequency
+    private val overspeedBeepPcm: ShortArray by lazy { generateSineBeepPcm(freqHz = 1350.0, durationMs = 100, amplitudeRatio = 0.88) }
 
     init {
         initTts()
@@ -139,35 +142,36 @@ class AlertAudioManager(context: Context) {
     }
 
     /**
-     * Controls discontinuous alert tones for FIXED radars only.
-     * Stops immediately when [active] becomes false (radar passed or exited).
+     * Controls discontinuous alert tones for FIXED and SEATBELT_PHONE radars.
+     * - NONE: stops immediately (e.g. radar passed, or clearly below 90% in prudent mode).
+     * - CAUTION: moderate intensity & cadence (within 10% of speed limit, or seatbelt/phone camera).
+     * - OVERSPEED: louder intensity & faster cadence (exceeding speed limit).
      */
     fun updateFixedRadarBeeps(
-        active: Boolean,
-        distanceMeters: Double = 500.0,
-        isOverspeeding: Boolean = false
+        intensity: AlertIntensity,
+        distanceMeters: Double = 500.0
     ) {
-        if (!active) {
+        if (intensity == AlertIntensity.NONE) {
             stopFixedRadarBeeps()
             return
         }
-        beepUrgent = isOverspeeding
-        beepIntervalMs = when {
-            isOverspeeding -> 750L
-            distanceMeters <= 200.0 -> 900L
-            distanceMeters <= 400.0 -> 1250L
-            else -> 1600L
+        beepIntensity = intensity
+        beepIntervalMs = when (intensity) {
+            AlertIntensity.OVERSPEED -> if (distanceMeters <= 250.0) 480L else 620L
+            AlertIntensity.CAUTION -> if (distanceMeters <= 200.0) 1050L else 1350L
+            AlertIntensity.NONE -> 1350L
         }
         if (beepActive && beepLoopJob?.isActive == true) return
 
         beepActive = true
         beepLoopJob?.cancel()
         beepLoopJob = scope.launch {
-            // Brief initial pause so the opening TTS announcement starts cleanly first
-            delay(500L)
+            // Brief initial pause so opening TTS starts cleanly first
+            delay(450L)
             while (isActive && beepActive) {
                 if (!isSpeaking.get()) {
-                    playShortBeep(if (beepUrgent) urgentBeepPcm else normalBeepPcm)
+                    val pcm = if (beepIntensity == AlertIntensity.OVERSPEED) overspeedBeepPcm else cautionBeepPcm
+                    playShortBeep(pcm)
                 }
                 delay(beepIntervalMs)
             }
@@ -176,28 +180,34 @@ class AlertAudioManager(context: Context) {
 
     fun stopFixedRadarBeeps() {
         beepActive = false
+        beepIntensity = AlertIntensity.NONE
         beepLoopJob?.cancel()
         beepLoopJob = null
     }
 
     /**
-     * Plays a realistic test sequence (voice phrase + 3 discontinuous fixed-radar beeps)
-     * so the driver can verify AudioFocus ducking while car radio/music plays.
+     * Plays a realistic test sequence (voice phrase + 2 caution beeps + 2 overspeed beeps)
+     * so the driver can verify AudioFocus ducking and both beep intensity levels while car radio plays.
      */
     fun playTestAlert(speechRate: Float = 1.05f, includeBeeps: Boolean = true) {
         scope.launch {
             speak("Radar fijo a 500 metros, límite 120", speechRate = speechRate, urgent = true)
             if (includeBeeps) {
-                // Wait for TTS to finish (up to 4.5s)
                 var waited = 0L
                 delay(400L)
                 while (isSpeaking.get() && waited < 4500L) {
                     delay(150L)
                     waited += 150L
                 }
-                repeat(3) { idx ->
-                    playShortBeep(if (idx == 2) urgentBeepPcm else normalBeepPcm)
-                    delay(850L)
+                // 2 moderate CAUTION beeps (90%-100% of limit)
+                repeat(2) {
+                    playShortBeep(cautionBeepPcm)
+                    delay(950L)
+                }
+                // 2 faster, louder OVERSPEED beeps (>100% of limit)
+                repeat(2) {
+                    playShortBeep(overspeedBeepPcm)
+                    delay(500L)
                 }
             }
         }
@@ -235,11 +245,11 @@ class AlertAudioManager(context: Context) {
         }
     }
 
-    private fun generateSineBeepPcm(freqHz: Double, durationMs: Int): ShortArray {
+    private fun generateSineBeepPcm(freqHz: Double, durationMs: Int, amplitudeRatio: Double): ShortArray {
         val count = (sampleRate * durationMs) / 1000
         val fadeSamples = (sampleRate * 14) / 1000
         val samples = ShortArray(count)
-        val amplitude = 0.55 * Short.MAX_VALUE
+        val amplitude = amplitudeRatio * Short.MAX_VALUE
         for (i in 0 until count) {
             val env = when {
                 i < fadeSamples -> 0.5 * (1.0 - cos(PI * i / fadeSamples))

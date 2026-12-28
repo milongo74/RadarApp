@@ -7,10 +7,23 @@ import com.radarapp.data.settings.RadarSettings
 import com.radarapp.location.GpsFix
 import kotlin.math.roundToInt
 
+/**
+ * Sound alert intensity level for approaching radars:
+ * - NONE: clearly below limit (< 90% of speed limit in prudent mode) -> silent, still continuously monitored
+ * - CAUTION: within 10% of limit (>= 90% and <= 100%) or speed-independent camera (SEATBELT_PHONE / unknown limit)
+ * - OVERSPEED: exceeding speed limit -> higher intensity & faster beep cadence
+ */
+enum class AlertIntensity {
+    NONE,
+    CAUTION,
+    OVERSPEED
+}
+
 data class ApproachingRadar(
     val radar: RadarPoint,
     val distanceMeters: Double,
-    val isOverspeeding: Boolean
+    val isOverspeeding: Boolean,
+    val alertIntensity: AlertIntensity = AlertIntensity.CAUTION
 )
 
 data class ActiveSectionInfo(
@@ -20,7 +33,8 @@ data class ActiveSectionInfo(
     val traveledMeters: Double,
     val remainingMeters: Double?,
     val roadName: String?,
-    val isOverspeeding: Boolean
+    val isOverspeeding: Boolean,
+    val alertIntensity: AlertIntensity = AlertIntensity.NONE
 )
 
 data class VoiceAnnouncement(
@@ -30,7 +44,10 @@ data class VoiceAnnouncement(
 
 data class DetectionOutput(
     val primaryApproaching: ApproachingRadar?,
-    /** Non-null when approaching a FIXED or SEATBELT_PHONE radar until passed (never for section radars). */
+    /**
+     * Non-null when a FIXED or SEATBELT_PHONE radar should emit discontinuous beeps right now
+     * (never for section radars; in prudent mode only when alertIntensity != NONE).
+     */
     val activeFixedBeepTarget: ApproachingRadar?,
     val activeSection: ActiveSectionInfo?,
     val announcements: List<VoiceAnnouncement>
@@ -39,20 +56,23 @@ data class DetectionOutput(
 /**
  * Pure Kotlin radar detection engine (fully unit-testable without Android dependencies).
  *
- * Features:
- * - Directional bearing filter (avoids opposite carriageway and parallel streets)
- * - Speed-adaptive warning distances
- * - Hysteresis & cooldown per radar to avoid duplicate announcements
- * - Discontinuous beep tracking ONLY for FIXED radars until the radar point is passed
- * - Section radar (tramo) average speed tracking from SECTION_START to SECTION_END
+ * Prudent mode (default ON):
+ * - Continuously tracks every approaching radar on every GPS tick until passed.
+ * - For speed radars with a known limit L:
+ *   - Clearly below limit (speed < 0.90 * L): silent (no voice, no beeps), still shown visually & monitored.
+ *   - Within 10% of limit (0.90 * L <= speed <= L): triggers voice (at current distance if not yet spoken)
+ *     and CAUTION discontinuous beeps (moderate cadence & volume) on FIXED radars.
+ *   - Exceeding limit (speed > L): escalates to OVERSPEED (higher volume/pitch & faster cadence) + overspeed voice.
+ *   - Slowing back down clearly below 87% of limit (hysteresis) silences beeps while keeping continuous monitoring.
+ * - For SEATBELT_PHONE cameras (speed-independent) or unknown speed limit (L == 0): alerts at CAUTION level.
  */
 class RadarDetectorEngine {
 
     private data class RadarTrack(
         val radarId: String,
-        var alertedPre: Boolean = false,
-        var alertedFinal: Boolean = false,
+        var alertedVoice: Boolean = false,
         var lastOverspeedAlertMs: Long = 0L,
+        var lastBeepIntensity: AlertIntensity = AlertIntensity.NONE,
         var minDistanceM: Double = Double.MAX_VALUE,
         var passedAtMs: Long = 0L,
         var lastSeenMs: Long = 0L
@@ -68,6 +88,7 @@ class RadarDetectorEngine {
         var lastLat: Double,
         var lastLon: Double,
         var lastUpdateMs: Long,
+        var alertedCaution: Boolean = false,
         var lastOverspeedAlertMs: Long = 0L
     )
 
@@ -82,6 +103,8 @@ class RadarDetectorEngine {
         private const val MAX_RADAR_DIRECTION_DIFF_DEG = 52f
         private const val SECTION_MAX_DURATION_MS = 20 * 60_000L
         private const val SECTION_MAX_DISTANCE_M = 25_000.0
+        private const val PRUDENT_ENTER_RATIO = 0.90f
+        private const val PRUDENT_EXIT_RATIO = 0.87f
     }
 
     fun reset() {
@@ -109,10 +132,7 @@ class RadarDetectorEngine {
 
         for (radar in nearbyRadars) {
             if (!isTypeEnabled(radar.type, settings)) continue
-            if (radar.type == RadarType.SECTION_END) {
-                // Handled by active section session
-                continue
-            }
+            if (radar.type == RadarType.SECTION_END) continue
 
             val distM = GeoMath.distanceMeters(fix.lat, fix.lon, radar.lat, radar.lon)
             if (distM > alertThresholdM + 150.0) continue
@@ -126,9 +146,11 @@ class RadarDetectorEngine {
             if (track != null && hasPassedRadar(fix, radar, distM, track)) {
                 track.passedAtMs = nowMs
                 track.lastSeenMs = nowMs
+                track.lastBeepIntensity = AlertIntensity.NONE
 
-                // If we just crossed a SECTION_START, start section session
-                if (radar.type == RadarType.SECTION_START && activeSection?.pairId != (radar.sectionPairId ?: radar.externalId)) {
+                if (radar.type == RadarType.SECTION_START &&
+                    activeSection?.pairId != (radar.sectionPairId ?: radar.externalId)
+                ) {
                     startSectionSession(fix, radar, sectionEndLookup)
                 }
                 continue
@@ -152,45 +174,58 @@ class RadarDetectorEngine {
                 }
             }
 
-            val isOverspeed = radar.speedLimitKmh > 0 &&
-                fix.speedKmh > (radar.speedLimitKmh + settings.overspeedMarginKmh)
+            val intensity = computeAlertIntensity(
+                radar = radar,
+                speedKmh = fix.speedKmh,
+                settings = settings,
+                previousIntensity = activeTrack.lastBeepIntensity
+            )
+            activeTrack.lastBeepIntensity = intensity
+            val isOverspeed = intensity == AlertIntensity.OVERSPEED
 
-            // Voice announcements
-            if (!activeTrack.alertedPre) {
-                activeTrack.alertedPre = true
-                announcements.add(
-                    VoiceAnnouncement(
-                        text = buildApproachPhrase(radar, distM),
-                        isUrgent = isOverspeed
+            // Continuous voice monitoring: in prudent mode stays silent while intensity == NONE,
+            // and immediately triggers voice if speed rises into CAUTION or OVERSPEED at ANY point before passing!
+            if (intensity != AlertIntensity.NONE) {
+                if (!activeTrack.alertedVoice) {
+                    activeTrack.alertedVoice = true
+                    announcements.add(
+                        VoiceAnnouncement(
+                            text = buildApproachPhrase(radar, distM),
+                            isUrgent = isOverspeed
+                        )
                     )
-                )
-                if (isOverspeed) {
+                    if (isOverspeed) {
+                        activeTrack.lastOverspeedAlertMs = nowMs
+                    }
+                } else if (isOverspeed && nowMs - activeTrack.lastOverspeedAlertMs >= OVERSPEED_REPEAT_MS) {
                     activeTrack.lastOverspeedAlertMs = nowMs
-                }
-            } else if (isOverspeed && nowMs - activeTrack.lastOverspeedAlertMs >= OVERSPEED_REPEAT_MS) {
-                activeTrack.lastOverspeedAlertMs = nowMs
-                announcements.add(
-                    VoiceAnnouncement(
-                        text = buildOverspeedPhrase(radar.speedLimitKmh),
-                        isUrgent = true
+                    announcements.add(
+                        VoiceAnnouncement(
+                            text = buildOverspeedPhrase(radar.speedLimitKmh),
+                            isUrgent = true
+                        )
                     )
-                )
+                }
             }
 
             approachingCandidates.add(
                 ApproachingRadar(
                     radar = radar,
                     distanceMeters = distM,
-                    isOverspeeding = isOverspeed
+                    isOverspeeding = isOverspeed,
+                    alertIntensity = intensity
                 )
             )
         }
 
         val sorted = approachingCandidates.sortedBy { it.distanceMeters }
         val primary = sorted.firstOrNull()
-        // Discontinuous beeps for FIXED and SEATBELT_PHONE radars until passed (never for section radars)
+
+        // Discontinuous beeps ONLY for FIXED and SEATBELT_PHONE radars, and ONLY when alertIntensity != NONE
+        // (never for section radars; silent when clearly below 90% in prudent mode)
         val fixedBeepTarget = sorted.firstOrNull {
-            it.radar.type == RadarType.FIXED || it.radar.type == RadarType.SEATBELT_PHONE
+            (it.radar.type == RadarType.FIXED || it.radar.type == RadarType.SEATBELT_PHONE) &&
+                it.alertIntensity != AlertIntensity.NONE
         }
 
         return DetectionOutput(
@@ -199,6 +234,46 @@ class RadarDetectorEngine {
             activeSection = sectionInfo,
             announcements = announcements
         )
+    }
+
+    fun computeAlertIntensity(
+        radar: RadarPoint,
+        speedKmh: Float,
+        settings: RadarSettings,
+        previousIntensity: AlertIntensity
+    ): AlertIntensity {
+        // Seatbelt/phone cameras don't depend on speed -> always alert at CAUTION
+        if (radar.type == RadarType.SEATBELT_PHONE) {
+            return AlertIntensity.CAUTION
+        }
+
+        val limit = radar.speedLimitKmh
+        // Unknown speed limit -> alert prudently at CAUTION so radar isn't missed
+        if (limit <= 0) {
+            return AlertIntensity.CAUTION
+        }
+
+        if (settings.prudentModeEnabled) {
+            // Exceeding speed limit -> OVERSPEED (stronger & faster beeps)
+            if (speedKmh > limit.toFloat()) {
+                return AlertIntensity.OVERSPEED
+            }
+            // Hysteresis around 90% threshold (enter at >= 90%, stay active down to 87%)
+            val enterThreshold = limit * PRUDENT_ENTER_RATIO
+            val exitThreshold = limit * PRUDENT_EXIT_RATIO
+            return when {
+                speedKmh >= enterThreshold -> AlertIntensity.CAUTION
+                previousIntensity != AlertIntensity.NONE && speedKmh >= exitThreshold -> AlertIntensity.CAUTION
+                else -> AlertIntensity.NONE
+            }
+        } else {
+            // Classic always-alert mode
+            return if (speedKmh > (limit + settings.overspeedMarginKmh)) {
+                AlertIntensity.OVERSPEED
+            } else {
+                AlertIntensity.CAUTION
+            }
+        }
     }
 
     private fun startSectionSession(
@@ -235,7 +310,7 @@ class RadarDetectorEngine {
 
         val stepM = GeoMath.distanceMeters(session.lastLat, session.lastLon, fix.lat, fix.lon)
         val dtSec = ((fix.timestampMs - session.lastUpdateMs).coerceAtLeast(1_000L)) / 1000.0
-        val maxPlausibleStepM = maxOf(500.0, dtSec * 85.0) // up to ~306 km/h across tunnel/GPS gaps
+        val maxPlausibleStepM = maxOf(500.0, dtSec * 85.0)
         if (stepM in 0.5..maxPlausibleStepM) {
             session.traveledMeters += stepM
             session.lastLat = fix.lat
@@ -249,8 +324,11 @@ class RadarDetectorEngine {
 
         // Check if we reached SECTION_END
         if (session.endPoint != null && remainingM != null && remainingM <= 75.0 && session.traveledMeters >= 150.0) {
+            val shouldAnnounceEnd = !settings.prudentModeEnabled || session.alertedCaution || session.lastOverspeedAlertMs > 0L
             activeSection = null
-            announcements.add(VoiceAnnouncement("Fin de radar de tramo"))
+            if (shouldAnnounceEnd) {
+                announcements.add(VoiceAnnouncement("Fin de radar de tramo"))
+            }
             return null
         }
 
@@ -260,27 +338,51 @@ class RadarDetectorEngine {
             fix.speedKmh
         }
 
-        val isOver = session.speedLimitKmh > 0 &&
-            avgSpeedKmh > (session.speedLimitKmh + settings.overspeedMarginKmh)
+        val limit = session.speedLimitKmh
+        val intensity = when {
+            limit <= 0 -> AlertIntensity.NONE
+            settings.prudentModeEnabled -> when {
+                avgSpeedKmh > limit.toFloat() -> AlertIntensity.OVERSPEED
+                avgSpeedKmh >= limit * PRUDENT_ENTER_RATIO -> AlertIntensity.CAUTION
+                else -> AlertIntensity.NONE
+            }
+            else -> when {
+                avgSpeedKmh > (limit + settings.overspeedMarginKmh) -> AlertIntensity.OVERSPEED
+                else -> AlertIntensity.CAUTION
+            }
+        }
+        val isOver = intensity == AlertIntensity.OVERSPEED
 
         if (isOver && elapsedMs >= 8_000L && fix.timestampMs - session.lastOverspeedAlertMs >= OVERSPEED_REPEAT_MS) {
             session.lastOverspeedAlertMs = fix.timestampMs
+            session.alertedCaution = true
             announcements.add(
                 VoiceAnnouncement(
-                    text = "Atención, velocidad media superior a ${session.speedLimitKmh}",
+                    text = "Atención, velocidad media superior a $limit",
                     isUrgent = true
+                )
+            )
+        } else if (settings.prudentModeEnabled && intensity == AlertIntensity.CAUTION &&
+            !session.alertedCaution && elapsedMs >= 8_000L
+        ) {
+            session.alertedCaution = true
+            announcements.add(
+                VoiceAnnouncement(
+                    text = "Radar de tramo, velocidad media cerca de $limit",
+                    isUrgent = false
                 )
             )
         }
 
         return ActiveSectionInfo(
             pairId = session.pairId,
-            speedLimitKmh = session.speedLimitKmh,
+            speedLimitKmh = limit,
             averageSpeedKmh = avgSpeedKmh,
             traveledMeters = session.traveledMeters,
             remainingMeters = remainingM,
             roadName = session.roadName,
-            isOverspeeding = isOver
+            isOverspeeding = isOver,
+            alertIntensity = intensity
         )
     }
 
@@ -294,10 +396,8 @@ class RadarDetectorEngine {
             val along = GeoMath.alongTrackDistanceMeters(
                 fix.lat, fix.lon, fix.bearingDeg, radar.lat, radar.lon
             )
-            // Radar is now behind the vehicle
             if (along < -12.0 && track.minDistanceM < 120.0) return true
         }
-        // Fallback: got very close and now clearly moving away
         if (track.minDistanceM < 60.0 && distM > track.minDistanceM + 25.0) {
             return true
         }
@@ -305,7 +405,6 @@ class RadarDetectorEngine {
     }
 
     private fun isAheadAndAligned(fix: GpsFix, radar: RadarPoint, distM: Double): Boolean {
-        // When stationary or very slow without reliable bearing, only accept immediate vicinity
         if (!fix.hasBearing || fix.speedKmh < 5f) {
             return distM <= 120.0
         }
@@ -313,11 +412,9 @@ class RadarDetectorEngine {
         val bearingToRadar = GeoMath.bearingDegrees(fix.lat, fix.lon, radar.lat, radar.lon)
         val approachAngle = GeoMath.angleDiffDegrees(fix.bearingDeg, bearingToRadar)
 
-        // Must be in front of the car
         val maxApproachAngle = if (distM < 80.0) 75f else MAX_HEADING_TO_RADAR_DEG
         if (approachAngle > maxApproachAngle) return false
 
-        // Reject parallel streets using perpendicular cross-track corridor
         val crossTrackM = GeoMath.crossTrackDistanceMeters(
             fix.lat, fix.lon, fix.bearingDeg, radar.lat, radar.lon
         )
@@ -328,7 +425,6 @@ class RadarDetectorEngine {
         }
         if (crossTrackM > allowedCorridorM) return false
 
-        // Check radar enforcement direction (reject opposite carriageway)
         val radarBearing = radar.bearingDeg
         if (radarBearing != null) {
             when (radar.directionType) {

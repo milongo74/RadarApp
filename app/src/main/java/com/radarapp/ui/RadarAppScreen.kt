@@ -88,8 +88,12 @@ fun RadarAppScreen(
     hasFineLocation: Boolean,
     hasBackgroundLocation: Boolean,
     hasNotifications: Boolean,
+    isIgnoringBatteryOptimizations: Boolean,
+    canDrawOverlays: Boolean,
     onRequestPermissions: () -> Unit,
     onRequestBackgroundLocation: () -> Unit,
+    onRequestBatteryExemption: () -> Unit,
+    onRequestOverlayPermission: () -> Unit,
     onPickImportFile: (replacePrevious: Boolean) -> Unit
 ) {
     val monitorState by viewModel.monitorState.collectAsState()
@@ -124,8 +128,10 @@ fun RadarAppScreen(
                     hasFineLocation = hasFineLocation,
                     hasBackgroundLocation = hasBackgroundLocation,
                     hasNotifications = hasNotifications,
+                    isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
                     onRequestPermissions = onRequestPermissions,
                     onRequestBackgroundLocation = onRequestBackgroundLocation,
+                    onRequestBatteryExemption = onRequestBatteryExemption,
                     onStart = {
                         if (hasFineLocation) viewModel.startService() else onRequestPermissions()
                     },
@@ -136,7 +142,11 @@ fun RadarAppScreen(
 
                 MainTab.SETTINGS -> SettingsTab(
                     settings = settings,
+                    isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
+                    canDrawOverlays = canDrawOverlays,
                     onUpdate = { viewModel.updateSettings(it) },
+                    onRequestBatteryExemption = onRequestBatteryExemption,
+                    onRequestOverlayPermission = onRequestOverlayPermission,
                     onTestAudio = { viewModel.testAudio() }
                 )
 
@@ -231,8 +241,10 @@ private fun DashboardTab(
     hasFineLocation: Boolean,
     hasBackgroundLocation: Boolean,
     hasNotifications: Boolean,
+    isIgnoringBatteryOptimizations: Boolean,
     onRequestPermissions: () -> Unit,
     onRequestBackgroundLocation: () -> Unit,
+    onRequestBatteryExemption: () -> Unit,
     onStart: () -> Unit,
     onStop: () -> Unit,
     onTogglePause: () -> Unit,
@@ -255,6 +267,12 @@ private fun DashboardTab(
                 text = "Para que los avisos funcionen al usar otra app o al arrancar la radio, permite ubicación 'Todo el tiempo'.",
                 buttonText = "Permitir en 2º plano",
                 onClick = onRequestBackgroundLocation
+            )
+        } else if (!isIgnoringBatteryOptimizations) {
+            PermissionBanner(
+                text = "Recomendado en radios Android: excluye RadarApp del ahorro de batería para que no se cierre al entrar en reposo.",
+                buttonText = "Excluir batería",
+                onClick = onRequestBatteryExemption
             )
         }
 
@@ -582,7 +600,11 @@ private fun PermissionBanner(
 @Composable
 private fun SettingsTab(
     settings: RadarSettings,
+    isIgnoringBatteryOptimizations: Boolean,
+    canDrawOverlays: Boolean,
     onUpdate: ((RadarSettings) -> RadarSettings) -> Unit,
+    onRequestBatteryExemption: () -> Unit,
+    onRequestOverlayPermission: () -> Unit,
     onTestAudio: () -> Unit
 ) {
     Column(
@@ -628,11 +650,47 @@ private fun SettingsTab(
 
         SectionCard("Sistema y audio") {
             SettingToggleRow(
+                title = "Modo prudente (umbral 90 % del límite)",
+                subtitle = "Silencioso si vas por debajo del 90 % del límite. Monitoriza continuamente hasta superar el radar: avisa al llegar al 90 % y aumenta intensidad y frecuencia si lo superas.",
+                checked = settings.prudentModeEnabled,
+                onCheckedChange = { v -> onUpdate { it.copy(prudentModeEnabled = v) } }
+            )
+            SettingToggleRow(
+                title = "Ventana flotante sobre otras apps",
+                subtitle = if (canDrawOverlays) {
+                    "Muestra señal, metros y velocidad media sobre Maps / Mi radio solo al acercarte a un radar."
+                } else {
+                    "Requiere permiso 'Mostrar sobre otras apps' para mostrarse encima del navegador o la radio."
+                },
+                checked = settings.overlayEnabled,
+                onCheckedChange = { v -> onUpdate { it.copy(overlayEnabled = v) } }
+            )
+            if (settings.overlayEnabled && !canDrawOverlays) {
+                OutlinedButton(
+                    onClick = onRequestOverlayPermission,
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, AccentAmber)
+                ) {
+                    Text("CONCEDER PERMISO DE VENTANA FLOTANTE", color = AccentAmber, fontWeight = FontWeight.Bold)
+                }
+            }
+            SettingToggleRow(
                 title = "Arranque automático al encender la radio",
-                subtitle = "Inicia el servicio de radares en segundo plano al encender el coche (BOOT_COMPLETED)",
+                subtitle = "Inicia en segundo plano al arrancar o despertar del reposo ACC (BOOT / POWER_CONNECTED)",
                 checked = settings.autoStartOnBoot,
                 onCheckedChange = { v -> onUpdate { it.copy(autoStartOnBoot = v) } }
             )
+            if (!isIgnoringBatteryOptimizations) {
+                OutlinedButton(
+                    onClick = onRequestBatteryExemption,
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, AccentBlue)
+                ) {
+                    Text("EXCLUIR DE AHORRO DE BATERÍA (EVITAR CIERRE EN REPOSO)", color = AccentBlue, fontWeight = FontWeight.Bold)
+                }
+            }
             SettingToggleRow(
                 title = "Avisos por voz (español offline)",
                 subtitle = "Usa AudioFocus MAY_DUCK para bajar suavemente la música sin pausarla",

@@ -1,9 +1,14 @@
 package com.radarapp
 
 import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -23,6 +28,8 @@ class MainActivity : ComponentActivity() {
     private var hasFineLocation by mutableStateOf(false)
     private var hasBackgroundLocation by mutableStateOf(true)
     private var hasNotifications by mutableStateOf(true)
+    private var isIgnoringBatteryOptimizations by mutableStateOf(true)
+    private var canDrawOverlays by mutableStateOf(false)
     private var pendingReplaceImports = false
 
     private val permissionLauncher = registerForActivityResult(
@@ -56,8 +63,12 @@ class MainActivity : ComponentActivity() {
                     hasFineLocation = hasFineLocation,
                     hasBackgroundLocation = hasBackgroundLocation,
                     hasNotifications = hasNotifications,
+                    isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
+                    canDrawOverlays = canDrawOverlays,
                     onRequestPermissions = { requestForegroundPermissions() },
                     onRequestBackgroundLocation = { requestBackgroundLocationPermission() },
+                    onRequestBatteryExemption = { requestBatteryOptimizationExemption() },
+                    onRequestOverlayPermission = { requestOverlayPermission() },
                     onPickImportFile = { replace ->
                         pendingReplaceImports = replace
                         importDocumentLauncher.launch(
@@ -97,6 +108,10 @@ class MainActivity : ComponentActivity() {
         } else {
             true
         }
+
+        val pm = getSystemService(PowerManager::class.java)
+        isIgnoringBatteryOptimizations = pm?.isIgnoringBatteryOptimizations(packageName) ?: true
+        canDrawOverlays = Settings.canDrawOverlays(this)
     }
 
     private fun requestForegroundPermissions() {
@@ -116,5 +131,30 @@ class MainActivity : ComponentActivity() {
         } else {
             requestForegroundPermissions()
         }
+    }
+
+    @SuppressLint("BatteryLife")
+    private fun requestBatteryOptimizationExemption() {
+        val directIntent = Intent(
+            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+            Uri.parse("package:$packageName")
+        )
+        val started = runCatching {
+            startActivity(directIntent)
+            true
+        }.getOrDefault(false)
+        if (!started) {
+            runCatching {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }
+        }
+    }
+
+    private fun requestOverlayPermission() {
+        val intent = Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            Uri.parse("package:$packageName")
+        )
+        runCatching { startActivity(intent) }
     }
 }

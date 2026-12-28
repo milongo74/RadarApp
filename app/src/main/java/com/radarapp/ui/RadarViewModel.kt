@@ -11,6 +11,7 @@ import com.radarapp.data.sync.RadarSyncScheduler
 import com.radarapp.service.RadarMonitorService
 import com.radarapp.service.RadarMonitorState
 import com.radarapp.service.RadarRuntimeState
+import com.radarapp.ui.overlay.RadarOverlayManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -27,6 +28,7 @@ data class DbOperationUiState(
 class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as RadarApplication
+    private val previewOverlay = RadarOverlayManager(application)
 
     val monitorState: StateFlow<RadarMonitorState> = RadarRuntimeState.state
 
@@ -69,6 +71,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             speechRate = s.ttsSpeechRate,
             includeBeeps = s.fixedBeepsEnabled
         )
+        if (s.overlayEnabled && previewOverlay.canDrawOverlays()) {
+            previewOverlay.showTestPreview()
+        }
     }
 
     fun updateDatabaseOnline() {

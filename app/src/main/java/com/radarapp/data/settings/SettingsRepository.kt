@@ -18,6 +18,8 @@ data class RadarSettings(
     val autoStartOnBoot: Boolean = true,
     val voiceEnabled: Boolean = true,
     val fixedBeepsEnabled: Boolean = true,
+    val prudentModeEnabled: Boolean = true,
+    val overlayEnabled: Boolean = true,
     val alertFixed: Boolean = true,
     val alertSection: Boolean = true,
     val alertRedLight: Boolean = true,
@@ -39,6 +41,8 @@ class SettingsRepository(private val context: Context) {
         val AUTO_START_BOOT = booleanPreferencesKey("auto_start_boot")
         val VOICE_ENABLED = booleanPreferencesKey("voice_enabled")
         val FIXED_BEEPS_ENABLED = booleanPreferencesKey("fixed_beeps_enabled")
+        val PRUDENT_MODE_ENABLED = booleanPreferencesKey("prudent_mode_enabled")
+        val OVERLAY_ENABLED = booleanPreferencesKey("overlay_enabled")
         val ALERT_FIXED = booleanPreferencesKey("alert_fixed")
         val ALERT_SECTION = booleanPreferencesKey("alert_section")
         val ALERT_RED_LIGHT = booleanPreferencesKey("alert_red_light")
@@ -59,6 +63,8 @@ class SettingsRepository(private val context: Context) {
             autoStartOnBoot = prefs[Keys.AUTO_START_BOOT] ?: true,
             voiceEnabled = prefs[Keys.VOICE_ENABLED] ?: true,
             fixedBeepsEnabled = prefs[Keys.FIXED_BEEPS_ENABLED] ?: true,
+            prudentModeEnabled = prefs[Keys.PRUDENT_MODE_ENABLED] ?: true,
+            overlayEnabled = prefs[Keys.OVERLAY_ENABLED] ?: true,
             alertFixed = prefs[Keys.ALERT_FIXED] ?: true,
             alertSection = prefs[Keys.ALERT_SECTION] ?: true,
             alertRedLight = prefs[Keys.ALERT_RED_LIGHT] ?: true,
@@ -83,6 +89,8 @@ class SettingsRepository(private val context: Context) {
                 autoStartOnBoot = prefs[Keys.AUTO_START_BOOT] ?: true,
                 voiceEnabled = prefs[Keys.VOICE_ENABLED] ?: true,
                 fixedBeepsEnabled = prefs[Keys.FIXED_BEEPS_ENABLED] ?: true,
+                prudentModeEnabled = prefs[Keys.PRUDENT_MODE_ENABLED] ?: true,
+                overlayEnabled = prefs[Keys.OVERLAY_ENABLED] ?: true,
                 alertFixed = prefs[Keys.ALERT_FIXED] ?: true,
                 alertSection = prefs[Keys.ALERT_SECTION] ?: true,
                 alertRedLight = prefs[Keys.ALERT_RED_LIGHT] ?: true,
@@ -101,6 +109,8 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.AUTO_START_BOOT] = updated.autoStartOnBoot
             prefs[Keys.VOICE_ENABLED] = updated.voiceEnabled
             prefs[Keys.FIXED_BEEPS_ENABLED] = updated.fixedBeepsEnabled
+            prefs[Keys.PRUDENT_MODE_ENABLED] = updated.prudentModeEnabled
+            prefs[Keys.OVERLAY_ENABLED] = updated.overlayEnabled
             prefs[Keys.ALERT_FIXED] = updated.alertFixed
             prefs[Keys.ALERT_SECTION] = updated.alertSection
             prefs[Keys.ALERT_RED_LIGHT] = updated.alertRedLight

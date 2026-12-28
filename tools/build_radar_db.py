@@ -34,6 +34,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 DGT_XML_URL = "https://nap.dgt.es/datex2/dgt/PredefinedLocationsPublication/radares/content.xml"
+DGT_INVIVE_XML_URL = "https://nap.dgt.es/datex2/dgt/PredefinedLocationsPublication/tramos_invive/content.xml"
 SCT_TXT_URL = "https://transit.gencat.cat/web/.content/documents/seguretat_viaria/radars.txt"
 OVERPASS_URLS = [
     "https://overpass-api.de/api/interpreter",
@@ -315,8 +316,99 @@ def fetch_dgt() -> list[RadarRecord]:
     return records
 
 
+def fetch_dgt_invive() -> list[RadarRecord]:
+    print("[2/5] Descargando DGT Tramos INVIVE (zonas habituales de radar móvil)...")
+    try:
+        data = http_get(DGT_INVIVE_XML_URL, timeout=45)
+    except Exception as e:
+        print(f"    ! Aviso: no se pudo descargar DGT INVIVE ({e}).")
+        return []
+
+    root = ET.fromstring(data)
+    ns = {"d": "http://datex2.eu/schema/1_0/1_0"}
+    records: list[RadarRecord] = []
+
+    for loc in root.findall(".//d:predefinedLocationSet/d:predefinedLocation", ns):
+        loc_id = loc.attrib.get("id", "")
+        linear = loc.find(".//d:tpeglinearLocation", ns)
+        if linear is None:
+            continue
+        dir_el = linear.find("d:tpegDirection", ns)
+        dir_raw = (dir_el.text or "").strip().lower() if dir_el is not None else "bothways"
+        from_pt = linear.find("d:from", ns)
+        to_pt = linear.find("d:to", ns)
+        if from_pt is None or to_pt is None:
+            continue
+
+        f_lat_el = from_pt.find("d:pointCoordinates/d:latitude", ns)
+        f_lon_el = from_pt.find("d:pointCoordinates/d:longitude", ns)
+        t_lat_el = to_pt.find("d:pointCoordinates/d:latitude", ns)
+        t_lon_el = to_pt.find("d:pointCoordinates/d:longitude", ns)
+        if None in (f_lat_el, f_lon_el, t_lat_el, t_lon_el):
+            continue
+        try:
+            f_lat, f_lon = float(f_lat_el.text), float(f_lon_el.text)
+            t_lat, t_lon = float(t_lat_el.text), float(t_lon_el.text)
+        except (TypeError, ValueError):
+            continue
+        if not (is_valid_iberia_coord(f_lat, f_lon) and is_valid_iberia_coord(t_lat, t_lon)):
+            continue
+
+        road = ""
+        for name_node in from_pt.findall("d:name", ns):
+            desc_type = name_node.find("d:tpegDescriptorType", ns)
+            desc_val = name_node.find("d:descriptor/d:value", ns)
+            if desc_type is not None and desc_type.text == "linkName" and desc_val is not None:
+                road = clean_str(desc_val.text)
+                break
+
+        seg_len = haversine_m(f_lat, f_lon, t_lat, t_lon)
+        brg_fwd = round(bearing_deg(f_lat, f_lon, t_lat, t_lon), 1)
+        is_both = "both" in dir_raw or dir_raw == "unknown"
+
+        # Entry point at `from` heading towards `to`
+        records.append(
+            RadarRecord(
+                external_id=f"dgt:invive:{loc_id}:a",
+                country="ES",
+                type="MOBILE_ZONE",
+                lat=round(f_lat, 6),
+                lon=round(f_lon, 6),
+                speed_limit_kmh=0,
+                direction_type="ONE_WAY",
+                bearing_deg=brg_fwd,
+                section_pair_id="",
+                road_name=road,
+                km_point="",
+                source="DGT",
+            )
+        )
+        # For bidirectional segments > 1.5 km, also place an entry marker at `to` heading towards `from`
+        if is_both and seg_len >= 1500.0:
+            brg_rev = round(bearing_deg(t_lat, t_lon, f_lat, f_lon), 1)
+            records.append(
+                RadarRecord(
+                    external_id=f"dgt:invive:{loc_id}:b",
+                    country="ES",
+                    type="MOBILE_ZONE",
+                    lat=round(t_lat, 6),
+                    lon=round(t_lon, 6),
+                    speed_limit_kmh=0,
+                    direction_type="ONE_WAY",
+                    bearing_deg=brg_rev,
+                    section_pair_id="",
+                    road_name=road,
+                    km_point="",
+                    source="DGT",
+                )
+            )
+
+    print(f"    -> DGT INVIVE cargados: {len(records)} puntos de entrada")
+    return records
+
+
 def fetch_sct_catalunya() -> list[RadarRecord]:
-    print("[2/4] Descargando SCT Cataluña (radars.txt)...")
+    print("[3/5] Descargando SCT Cataluña (radars.txt)...")
     try:
         raw = http_get(SCT_TXT_URL, timeout=20).decode("latin-1", errors="replace")
     except Exception as e:
@@ -615,11 +707,21 @@ def merge_and_deduplicate(
         kept.append(r)
         grid.setdefault(cell_key(r.lat, r.lon), []).append(r)
 
-    # First insert official records (deduplicating DGT vs SCT if overlapping <50m)
+    # First insert official records (deduplicating DGT vs SCT if overlapping <50m; INVIVE mobile zones <250m same dir)
     for r in official:
         dup = False
         for existing in nearby(grid, r.lat, r.lon):
-            if existing.type == r.type and haversine_m(existing.lat, existing.lon, r.lat, r.lon) <= 50.0:
+            if existing.type != r.type:
+                continue
+            dist = haversine_m(existing.lat, existing.lon, r.lat, r.lon)
+            max_dup = 250.0 if r.type == "MOBILE_ZONE" else 50.0
+            if dist <= max_dup:
+                if (
+                    existing.bearing_deg is not None
+                    and r.bearing_deg is not None
+                    and angle_diff_deg(existing.bearing_deg, r.bearing_deg) > 90.0
+                ):
+                    continue
                 if existing.speed_limit_kmh == 0 and r.speed_limit_kmh > 0:
                     existing.speed_limit_kmh = r.speed_limit_kmh
                 if not existing.road_name and r.road_name:
@@ -740,11 +842,12 @@ def main() -> int:
     out_path = os.path.join(project_root, "app", "src", "main", "assets", "radars_seed.csv.gz")
 
     dgt = fetch_dgt()
+    invive = fetch_dgt_invive()
     sct = fetch_sct_catalunya()
-    osm_es = fetch_osm_country("ES", "[3/4]")
-    osm_pt = fetch_osm_country("PT", "[4/4]")
+    osm_es = fetch_osm_country("ES", "[4/5]")
+    osm_pt = fetch_osm_country("PT", "[5/5]")
 
-    merged = merge_and_deduplicate(dgt + sct, osm_es + osm_pt)
+    merged = merge_and_deduplicate(dgt + invive + sct, osm_es + osm_pt)
     write_seed_csv_gz(merged, out_path)
 
     by_country = Counter(r.country for r in merged)

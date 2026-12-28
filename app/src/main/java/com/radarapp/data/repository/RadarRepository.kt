@@ -24,7 +24,7 @@ class RadarRepository(
 
     companion object {
         private const val SEED_ASSET_NAME = "radars_seed.csv.gz"
-        private const val CURRENT_SEED_VERSION = "2026.12.2"
+        private const val CURRENT_SEED_VERSION = "2026.12.3"
         private const val KEY_SEED_VERSION = "seed_version"
         private const val KEY_LAST_SYNC = "last_sync_epoch_ms"
     }

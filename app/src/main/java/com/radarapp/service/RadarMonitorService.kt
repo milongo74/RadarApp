@@ -20,8 +20,10 @@ import com.radarapp.RadarApplication
 import com.radarapp.data.model.RadarPoint
 import com.radarapp.data.settings.RadarSettings
 import com.radarapp.data.sync.RadarSyncScheduler
+import com.radarapp.engine.AlertIntensity
 import com.radarapp.engine.RadarDetectorEngine
 import com.radarapp.location.HybridLocationProvider
+import com.radarapp.ui.overlay.RadarOverlayManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -58,6 +60,7 @@ class RadarMonitorService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val engine = RadarDetectorEngine()
     private lateinit var locationProvider: HybridLocationProvider
+    private lateinit var overlayManager: RadarOverlayManager
     private var monitorJob: Job? = null
     private var settingsJob: Job? = null
 
@@ -69,6 +72,7 @@ class RadarMonitorService : Service() {
     override fun onCreate() {
         super.onCreate()
         locationProvider = HybridLocationProvider(this)
+        overlayManager = RadarOverlayManager(this)
         createNotificationChannel()
     }
 
@@ -83,6 +87,7 @@ class RadarMonitorService : Service() {
                 isPaused = !isPaused
                 if (isPaused) {
                     (application as RadarApplication).audioManager.stopFixedRadarBeeps()
+                    overlayManager.hide()
                 }
                 RadarRuntimeState.update { it.copy(isPaused = isPaused) }
                 updateNotification(force = true)
@@ -126,6 +131,9 @@ class RadarMonitorService : Service() {
                 currentSettings = settings
                 if (!settings.fixedBeepsEnabled) {
                     app.audioManager.stopFixedRadarBeeps()
+                }
+                if (!settings.overlayEnabled) {
+                    overlayManager.hide()
                 }
             }
         }
@@ -183,18 +191,27 @@ class RadarMonitorService : Service() {
                     }
                 }
 
-                // Discontinuous beeps ONLY for FIXED radars until passed
+                // Discontinuous beeps for FIXED and SEATBELT_PHONE radars (2-level intensity in prudent mode)
                 val fixedTarget = output.activeFixedBeepTarget
-                val shouldBeep = settings.fixedBeepsEnabled && fixedTarget != null
-                if (settings.fixedBeepsEnabled && fixedTarget != null) {
+                val shouldBeep = settings.fixedBeepsEnabled && fixedTarget != null &&
+                    fixedTarget.alertIntensity != AlertIntensity.NONE
+                if (settings.fixedBeepsEnabled && fixedTarget != null &&
+                    fixedTarget.alertIntensity != AlertIntensity.NONE
+                ) {
                     app.audioManager.updateFixedRadarBeeps(
-                        active = true,
-                        distanceMeters = fixedTarget.distanceMeters,
-                        isOverspeeding = fixedTarget.isOverspeeding
+                        intensity = fixedTarget.alertIntensity,
+                        distanceMeters = fixedTarget.distanceMeters
                     )
                 } else {
                     app.audioManager.stopFixedRadarBeeps()
                 }
+
+                // Floating visual overlay over Maps / Mi radio (only when approaching radar or inside section)
+                overlayManager.update(
+                    enabled = settings.overlayEnabled,
+                    approaching = output.primaryApproaching,
+                    activeSection = output.activeSection
+                )
 
                 RadarRuntimeState.update { prev ->
                     prev.copy(
@@ -223,6 +240,9 @@ class RadarMonitorService : Service() {
         settingsJob = null
         engine.reset()
         (application as RadarApplication).audioManager.stopFixedRadarBeeps()
+        if (::overlayManager.isInitialized) {
+            overlayManager.hide()
+        }
         RadarRuntimeState.resetStopped()
     }
 

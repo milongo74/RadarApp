@@ -5,6 +5,7 @@ import com.radarapp.data.model.DirectionType
 import com.radarapp.data.model.RadarPoint
 import com.radarapp.data.model.RadarType
 import com.radarapp.data.settings.RadarSettings
+import com.radarapp.engine.AlertIntensity
 import com.radarapp.engine.GeoMath
 import com.radarapp.engine.RadarDetectorEngine
 import com.radarapp.location.GpsFix
@@ -179,6 +180,68 @@ class RadarEngineAndParserTest {
         val out4 = engine.evaluate(fix4, listOf(start, end), settings) { end }
         assertNull("Section should close at SECTION_END", out4.activeSection)
         assertTrue(out4.announcements.any { it.text.contains("Fin de radar de tramo") })
+    }
+
+    @Test
+    fun prudentModeSilentBelow90PercentThenEscalatesContinuouslyUntilPassed() {
+        val engine = RadarDetectorEngine()
+        val settings = RadarSettings(
+            prudentModeEnabled = true,
+            highwayAlertDistanceM = 900,
+            roadAlertDistanceM = 700
+        )
+        // 100 km/h fixed radar -> 90% threshold = 90 km/h, overspeed > 100 km/h
+        val fixedRadar = RadarPoint(
+            externalId = "test:prudent:1",
+            country = "ES",
+            type = RadarType.FIXED,
+            lat = 40.4050,
+            lon = -3.7000,
+            speedLimitKmh = 100,
+            directionType = DirectionType.ONE_WAY,
+            bearingDeg = 0f,
+            sectionPairId = null,
+            roadName = "N-1",
+            kmPoint = null,
+            source = "DGT"
+        )
+
+        // 1) Enter alert range at 80 km/h (< 90% of 100): tracked visually, COMPLETELY SILENT
+        val fixSlow = GpsFix(40.4000, -3.7000, 80f, 0f, true, 5f, 1_000L, "GPS")
+        val out1 = engine.evaluate(fixSlow, listOf(fixedRadar), settings) { null }
+        assertNotNull("Radar must still be tracked visually", out1.primaryApproaching)
+        assertEquals(AlertIntensity.NONE, out1.primaryApproaching!!.alertIntensity)
+        assertNull("No beeps when clearly below 90% of limit", out1.activeFixedBeepTarget)
+        assertTrue("No voice when clearly below 90% of limit", out1.announcements.isEmpty())
+
+        // 2) Halfway to radar (~220m away), driver accelerates to 92 km/h (>= 90%): MUST trigger voice + CAUTION beeps!
+        val fixCaution = GpsFix(40.4030, -3.7000, 92f, 0f, true, 5f, 10_000L, "GPS")
+        val out2 = engine.evaluate(fixCaution, listOf(fixedRadar), settings) { null }
+        assertNotNull("Caution beeps must start immediately at >=90% limit", out2.activeFixedBeepTarget)
+        assertEquals(AlertIntensity.CAUTION, out2.activeFixedBeepTarget!!.alertIntensity)
+        assertEquals("Voice must trigger mid-approach when crossing 90%", 1, out2.announcements.size)
+        assertTrue(out2.announcements.first().text.contains("Radar fijo"))
+
+        // 3) Closer (~110m), driver exceeds limit at 106 km/h (> 100): MUST escalate to OVERSPEED!
+        val fixOver = GpsFix(40.4040, -3.7000, 106f, 0f, true, 5f, 23_000L, "GPS")
+        val out3 = engine.evaluate(fixOver, listOf(fixedRadar), settings) { null }
+        assertNotNull(out3.activeFixedBeepTarget)
+        assertEquals(AlertIntensity.OVERSPEED, out3.activeFixedBeepTarget!!.alertIntensity)
+        assertTrue(out3.activeFixedBeepTarget!!.isOverspeeding)
+        assertTrue(out3.announcements.any { it.text.contains("exceso de velocidad") })
+
+        // 4) Driver slows down clearly below 87% (82 km/h) before passing: beeps silence again!
+        val fixBraked = GpsFix(40.4046, -3.7000, 82f, 0f, true, 5f, 26_000L, "GPS")
+        val out4 = engine.evaluate(fixBraked, listOf(fixedRadar), settings) { null }
+        assertNotNull(out4.primaryApproaching)
+        assertEquals(AlertIntensity.NONE, out4.primaryApproaching!!.alertIntensity)
+        assertNull("Beeps must stop when slowing back below 87%", out4.activeFixedBeepTarget)
+
+        // 5) Pass radar: tracking clears
+        val fixPassed = GpsFix(40.4055, -3.7000, 95f, 0f, true, 5f, 30_000L, "GPS")
+        val out5 = engine.evaluate(fixPassed, listOf(fixedRadar), settings) { null }
+        assertNull(out5.activeFixedBeepTarget)
+        assertNull(out5.primaryApproaching)
     }
 
     @Test

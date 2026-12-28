@@ -11,14 +11,25 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
+/**
+ * Restarts [RadarMonitorService] automatically on:
+ * - Cold boot (BOOT_COMPLETED / QUICKBOOT_POWERON)
+ * - App update (MY_PACKAGE_REPLACED)
+ * - ACC wake / power reconnect on car head units that use deep sleep instead of cold reboot
+ */
 class BootCompletedReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
-        if (action != Intent.ACTION_BOOT_COMPLETED &&
-            action != "android.intent.action.QUICKBOOT_POWERON" &&
-            action != "com.htc.intent.action.QUICKBOOT_POWERON"
-        ) return
+        val supported = action == Intent.ACTION_BOOT_COMPLETED ||
+            action == "android.intent.action.QUICKBOOT_POWERON" ||
+            action == "com.htc.intent.action.QUICKBOOT_POWERON" ||
+            action == Intent.ACTION_MY_PACKAGE_REPLACED ||
+            action == Intent.ACTION_POWER_CONNECTED
+        if (!supported) return
+
+        // Avoid redundant start if service is already running
+        if (RadarRuntimeState.state.value.isRunning) return
 
         val hasLocation = ContextCompat.checkSelfPermission(
             context,
