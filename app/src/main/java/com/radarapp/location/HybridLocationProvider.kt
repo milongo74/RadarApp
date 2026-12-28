@@ -6,7 +6,7 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Bundle
-import android.os.Looper
+import android.os.HandlerThread
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.location.FusedLocationProviderClient
@@ -31,16 +31,25 @@ data class GpsFix(
     val providerName: String
 )
 
+/**
+ * Car-head-unit-safe location provider:
+ * - Runs ALL GPS callbacks on a dedicated background HandlerThread so GPS driver IPC
+ *   can NEVER block or ANR the main UI thread.
+ * - Prefers native Android LocationManager (GPS_PROVIDER) directly, avoiding Google Play Services
+ *   FusedLocationProvider hangs/ANRs common on Android car head units.
+ * - Falls back to FusedLocationProviderClient only if native GPS_PROVIDER cannot be registered.
+ */
 class HybridLocationProvider(private val context: Context) {
 
     fun locationUpdates(intervalMs: Long = 1000L): Flow<GpsFix> = callbackFlow {
-        val useFused = isGooglePlayServicesAvailable()
+        val gpsThread = HandlerThread("RadarGpsThread").apply { start() }
+        val gpsLooper = gpsThread.looper
+
         var lastFix: GpsFix? = null
         var lastGpsTimeMs = 0L
 
         fun emitLocation(loc: Location, sourceLabel: String) {
             if (loc.latitude == 0.0 && loc.longitude == 0.0) return
-            // Ignore coarse network locations once GPS is active
             val now = if (loc.time > 0L) loc.time else System.currentTimeMillis()
             if (loc.provider == LocationManager.NETWORK_PROVIDER && now - lastGpsTimeMs < 15_000L) {
                 return
@@ -54,7 +63,6 @@ class HybridLocationProvider(private val context: Context) {
             var bearing = if (loc.hasBearing()) ((loc.bearing % 360f) + 360f) % 360f else 0f
             var hasBearing = loc.hasBearing() && speedKmh >= 4f
 
-            // Fallback speed & bearing derivation for car head units whose GPS driver omits them
             if (prev != null) {
                 val dtSec = ((now - prev.timestampMs).coerceAtLeast(1L)) / 1000.0
                 val movedM = GeoMath.distanceMeters(prev.lat, prev.lon, loc.latitude, loc.longitude)
@@ -84,30 +92,8 @@ class HybridLocationProvider(private val context: Context) {
             trySend(fix)
         }
 
-        if (useFused) {
-            val fusedClient: FusedLocationProviderClient =
-                LocationServices.getFusedLocationProviderClient(context)
-            val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, intervalMs)
-                .setMinUpdateIntervalMillis(500L)
-                .setMinUpdateDistanceMeters(0f)
-                .build()
-
-            val callback = object : LocationCallback() {
-                override fun onLocationResult(result: LocationResult) {
-                    val loc = result.lastLocation ?: return
-                    emitLocation(loc, "Fused GPS")
-                }
-            }
-
-            val startedFused = startFused(fusedClient, request, callback)
-            if (startedFused) {
-                awaitClose { fusedClient.removeLocationUpdates(callback) }
-                return@callbackFlow
-            }
-        }
-
-        // Fallback to native Android LocationManager (works on any Android car head unit without GMS)
-        val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        // 1) Primary: Native Android LocationManager on dedicated background HandlerThread
+        val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
         val listener = object : LocationListener {
             override fun onLocationChanged(location: Location) {
                 val label = if (location.provider == LocationManager.GPS_PROVIDER) "GPS nativo" else "Red"
@@ -120,51 +106,93 @@ class HybridLocationProvider(private val context: Context) {
             override fun onProviderDisabled(provider: String) {}
         }
 
-        startLocationManager(locationManager, intervalMs, listener)
-        awaitClose {
-            runCatching { locationManager.removeUpdates(listener) }
+        val nativeStarted = locationManager != null &&
+            startLocationManager(locationManager, intervalMs, listener, gpsLooper)
+
+        if (nativeStarted) {
+            awaitClose {
+                runCatching { locationManager?.removeUpdates(listener) }
+                runCatching { gpsThread.quitSafely() }
+            }
+            return@callbackFlow
         }
+
+        // 2) Fallback: FusedLocationProviderClient (only if native LocationManager was unavailable)
+        var fusedClient: FusedLocationProviderClient? = null
+        var fusedCallback: LocationCallback? = null
+        if (isGooglePlayServicesAvailable()) {
+            val client = LocationServices.getFusedLocationProviderClient(context)
+            val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, intervalMs)
+                .setMinUpdateIntervalMillis(500L)
+                .setMinUpdateDistanceMeters(0f)
+                .build()
+            val cb = object : LocationCallback() {
+                override fun onLocationResult(result: LocationResult) {
+                    val loc = result.lastLocation ?: return
+                    emitLocation(loc, "Fused GPS")
+                }
+            }
+            if (startFused(client, request, cb, gpsLooper)) {
+                fusedClient = client
+                fusedCallback = cb
+            }
+        }
+
+        awaitClose {
+            if (fusedClient != null && fusedCallback != null) {
+                runCatching { fusedClient.removeLocationUpdates(fusedCallback) }
+            }
+            runCatching { gpsThread.quitSafely() }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startLocationManager(
+        manager: LocationManager,
+        intervalMs: Long,
+        listener: LocationListener,
+        looper: android.os.Looper
+    ): Boolean {
+        var startedAny = false
+        if (runCatching { manager.allProviders.contains(LocationManager.GPS_PROVIDER) }.getOrDefault(false)) {
+            val ok = runCatching {
+                manager.requestLocationUpdates(
+                    LocationManager.GPS_PROVIDER,
+                    intervalMs,
+                    0f,
+                    listener,
+                    looper
+                )
+                true
+            }.getOrDefault(false)
+            if (ok) startedAny = true
+        }
+        if (runCatching { manager.allProviders.contains(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false)) {
+            val ok = runCatching {
+                manager.requestLocationUpdates(
+                    LocationManager.NETWORK_PROVIDER,
+                    intervalMs * 3,
+                    10f,
+                    listener,
+                    looper
+                )
+                true
+            }.getOrDefault(false)
+            if (ok) startedAny = true
+        }
+        return startedAny
     }
 
     @SuppressLint("MissingPermission")
     private fun startFused(
         client: FusedLocationProviderClient,
         request: LocationRequest,
-        callback: LocationCallback
+        callback: LocationCallback,
+        looper: android.os.Looper
     ): Boolean = runCatching {
-        client.requestLocationUpdates(request, callback, Looper.getMainLooper())
+        client.requestLocationUpdates(request, callback, looper)
         true
     }.getOrDefault(false)
-
-    @SuppressLint("MissingPermission")
-    private fun startLocationManager(
-        manager: LocationManager,
-        intervalMs: Long,
-        listener: LocationListener
-    ) {
-        if (runCatching { manager.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)) {
-            runCatching {
-                manager.requestLocationUpdates(
-                    LocationManager.GPS_PROVIDER,
-                    intervalMs,
-                    0f,
-                    listener,
-                    Looper.getMainLooper()
-                )
-            }
-        }
-        if (runCatching { manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false)) {
-            runCatching {
-                manager.requestLocationUpdates(
-                    LocationManager.NETWORK_PROVIDER,
-                    intervalMs * 3,
-                    10f,
-                    listener,
-                    Looper.getMainLooper()
-                )
-            }
-        }
-    }
 
     private fun isGooglePlayServicesAvailable(): Boolean = runCatching {
         GoogleApiAvailability.getInstance()

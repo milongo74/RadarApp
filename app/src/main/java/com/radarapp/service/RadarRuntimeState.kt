@@ -18,7 +18,8 @@ data class RadarMonitorState(
     val approachingRadar: ApproachingRadar? = null,
     val isBeepingFixedRadar: Boolean = false,
     val activeSection: ActiveSectionInfo? = null,
-    val lastAnnouncement: String? = null
+    val lastAnnouncement: String? = null,
+    val lastError: String? = null
 )
 
 object RadarRuntimeState {

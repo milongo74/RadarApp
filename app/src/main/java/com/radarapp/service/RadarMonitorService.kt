@@ -44,16 +44,20 @@ class RadarMonitorService : Service() {
 
         fun start(context: Context) {
             val intent = Intent(context, RadarMonitorService::class.java).setAction(ACTION_START)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            }.onFailure { err ->
+                RadarRuntimeState.update { it.copy(lastError = "Error al iniciar servicio: ${err.message}") }
             }
         }
 
         fun stop(context: Context) {
             val intent = Intent(context, RadarMonitorService::class.java).setAction(ACTION_STOP)
-            context.startService(intent)
+            runCatching { context.startService(intent) }
         }
     }
 
@@ -96,7 +100,9 @@ class RadarMonitorService : Service() {
         }
 
         if (!hasLocationPermission()) {
-            RadarRuntimeState.resetStopped()
+            // Always satisfy startForeground contract before stopping if started via startForegroundService
+            runCatching { startForegroundCompat() }
+            RadarRuntimeState.update { it.copy(isRunning = false, lastError = "Falta permiso de ubicación GPS") }
             stopSelf()
             return START_NOT_STICKY
         }
@@ -109,13 +115,19 @@ class RadarMonitorService : Service() {
     private fun startForegroundCompat() {
         val notification = buildNotification(RadarRuntimeState.state.value)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-            )
+            val startedTyped = runCatching {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+                )
+                true
+            }.getOrDefault(false)
+            if (!startedTyped) {
+                runCatching { startForeground(NOTIFICATION_ID, notification) }
+            }
         } else {
-            startForeground(NOTIFICATION_ID, notification)
+            runCatching { startForeground(NOTIFICATION_ID, notification) }
         }
     }
 
@@ -139,10 +151,12 @@ class RadarMonitorService : Service() {
         }
 
         monitorJob = serviceScope.launch {
-            app.radarRepository.ensureSeedLoaded()
-            runCatching { RadarSyncScheduler.configureAndCheckIfDue(app) }
+            try {
+                app.radarRepository.ensureSeedLoaded()
+                runCatching { RadarSyncScheduler.configureAndCheckIfDue(app) }
+                RadarRuntimeState.update { it.copy(lastError = null) }
 
-            locationProvider.locationUpdates(intervalMs = 1000L).collect { fix ->
+                locationProvider.locationUpdates(intervalMs = 1000L).collect { fix ->
                 if (isPaused) {
                     RadarRuntimeState.update {
                         it.copy(
@@ -228,7 +242,14 @@ class RadarMonitorService : Service() {
                         lastAnnouncement = output.announcements.lastOrNull()?.text ?: prev.lastAnnouncement
                     )
                 }
-                updateNotification()
+                    updateNotification()
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                RadarRuntimeState.update {
+                    it.copy(lastError = "Error en monitor GPS: ${e.javaClass.simpleName}: ${e.message}")
+                }
             }
         }
     }

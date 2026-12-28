@@ -70,7 +70,10 @@ class AlertAudioManager(context: Context) {
     private val overspeedBeepPcm: ShortArray by lazy { generateSineBeepPcm(freqHz = 1350.0, durationMs = 100, amplitudeRatio = 0.88) }
 
     init {
-        initTts()
+        // Initialize TTS asynchronously off the main thread so slow/custom car TTS engines never block startup
+        scope.launch {
+            runCatching { initTts() }
+        }
     }
 
     private fun initTts() {

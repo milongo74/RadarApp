@@ -528,6 +528,14 @@ private fun DashboardTab(
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold
                     )
+                    state.lastError?.let { err ->
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Aviso técnico: $err",
+                            color = AccentRed,
+                            fontSize = 13.sp
+                        )
+                    }
                     state.lastAnnouncement?.let { last ->
                         Spacer(Modifier.height(4.dp))
                         Text(
