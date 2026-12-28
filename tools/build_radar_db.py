@@ -836,6 +836,43 @@ def write_seed_csv_gz(records: list[RadarRecord], out_path: str) -> None:
     print(f"\nArchivo generado: {out_path} ({size_kb:.1f} KB comprimido)")
 
 
+def load_local_dgt_seatbelt_csv(project_root: str) -> list[RadarRecord]:
+    csv_path = os.path.join(project_root, "tools", "dgt_seatbelt_cameras.csv")
+    if not os.path.exists(csv_path):
+        return []
+    records: list[RadarRecord] = []
+    with open(csv_path, "r", encoding="utf-8") as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            try:
+                lat = float(row["lat"])
+                lon = float(row["lon"])
+            except (KeyError, ValueError):
+                continue
+            if not is_valid_iberia_coord(lat, lon):
+                continue
+            brg_raw = (row.get("bearing_deg") or "").strip()
+            brg = float(brg_raw) if brg_raw else None
+            records.append(
+                RadarRecord(
+                    external_id=row["external_id"].strip(),
+                    country=(row.get("country") or "ES").strip(),
+                    type="SEATBELT_PHONE",
+                    lat=round(lat, 6),
+                    lon=round(lon, 6),
+                    speed_limit_kmh=int(row.get("speed_limit_kmh") or 0),
+                    direction_type=(row.get("direction_type") or ("ONE_WAY" if brg is not None else "ALL")).strip(),
+                    bearing_deg=brg,
+                    section_pair_id="",
+                    road_name=clean_str(row.get("road_name")),
+                    km_point=clean_str(row.get("km_point")),
+                    source="DGT",
+                )
+            )
+    print(f"[+] Cámaras DGT cinturón/móvil cargadas (IGN/DGT): {len(records)} registros")
+    return records
+
+
 def main() -> int:
     script_dir = os.path.dirname(os.path.abspath(__file__))
     project_root = os.path.dirname(script_dir)
@@ -843,11 +880,12 @@ def main() -> int:
 
     dgt = fetch_dgt()
     invive = fetch_dgt_invive()
+    seatbelt_dgt = load_local_dgt_seatbelt_csv(project_root)
     sct = fetch_sct_catalunya()
     osm_es = fetch_osm_country("ES", "[4/5]")
     osm_pt = fetch_osm_country("PT", "[5/5]")
 
-    merged = merge_and_deduplicate(dgt + invive + sct, osm_es + osm_pt)
+    merged = merge_and_deduplicate(dgt + invive + seatbelt_dgt + sct, osm_es + osm_pt)
     write_seed_csv_gz(merged, out_path)
 
     by_country = Counter(r.country for r in merged)
