@@ -3,6 +3,7 @@ package com.radarapp.data.importexport
 import com.radarapp.data.model.DirectionType
 import com.radarapp.data.model.RadarPoint
 import com.radarapp.data.model.RadarType
+import java.io.BufferedInputStream
 import java.io.BufferedReader
 import java.io.InputStream
 import java.io.InputStreamReader
@@ -24,7 +25,13 @@ object RadarFileParser {
         isGzip: Boolean = false,
         defaultSource: String = "USER_IMPORT"
     ): List<RadarPoint> {
-        val stream = if (isGzip) GZIPInputStream(inputStream) else inputStream
+        val buffered = BufferedInputStream(inputStream)
+        buffered.mark(2)
+        val b0 = buffered.read()
+        val b1 = buffered.read()
+        buffered.reset()
+        val detectedGzip = isGzip || (b0 == 0x1F && b1 == 0x8B)
+        val stream = if (detectedGzip) GZIPInputStream(buffered) else buffered
         BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { reader ->
             return parseLines(reader.lineSequence(), defaultSource)
         }

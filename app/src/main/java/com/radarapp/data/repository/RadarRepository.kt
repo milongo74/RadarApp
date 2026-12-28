@@ -23,7 +23,7 @@ class RadarRepository(
     private val seedMutex = Mutex()
 
     companion object {
-        private const val SEED_ASSET_NAME = "radars_seed.csv.gz"
+        private val SEED_ASSET_CANDIDATES = listOf("radars_seed.csv", "radars_seed.csv.gz")
         private const val CURRENT_SEED_VERSION = "2026.12.4"
         private const val KEY_SEED_VERSION = "seed_version"
         private const val KEY_LAST_SYNC = "last_sync_epoch_ms"
@@ -44,8 +44,9 @@ class RadarRepository(
             if (installedVersion == CURRENT_SEED_VERSION && total > 0) return@withContext
 
             val nowSec = System.currentTimeMillis() / 1000L
-            val points = context.assets.open(SEED_ASSET_NAME).use { input ->
-                RadarFileParser.parseStream(input, isGzip = true, defaultSource = "SEED")
+            val assetStream = openSeedAsset()
+            val points = assetStream.use { input ->
+                RadarFileParser.parseStream(input, isGzip = false, defaultSource = "SEED")
             }
             val entities = points.map { RadarEntity.fromDomain(it, nowSec) }
             dao.replaceSystemRadars(entities)
@@ -54,6 +55,14 @@ class RadarRepository(
                 dao.putMetadata(DbMetadataEntity(KEY_LAST_SYNC, System.currentTimeMillis().toString()))
             }
         }
+    }
+
+    private fun openSeedAsset(): java.io.InputStream {
+        for (name in SEED_ASSET_CANDIDATES) {
+            val stream = runCatching { context.assets.open(name) }.getOrNull()
+            if (stream != null) return stream
+        }
+        throw java.io.FileNotFoundException("Seed asset not found: $SEED_ASSET_CANDIDATES")
     }
 
     suspend fun queryNearby(lat: Double, lon: Double, radiusMeters: Double): List<RadarPoint> =
